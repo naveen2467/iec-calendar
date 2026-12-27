@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { PlusCircle, CheckCircle2, XCircle, Clock, Trash2 } from 'lucide-react';
+import { PlusCircle, CheckCircle2, XCircle, Clock, Trash2, Download } from 'lucide-react';
 import {
   submitLeaveApplication,
   fetchTeamLeaves,
+  fetchAllLeaves,
   updateLeaveStatus,
   deleteLeaveApplication
 } from '../services/leavesApi';
@@ -14,6 +15,37 @@ const LEAVE_TYPES = [
   'Compensatory Off',
   'Emergency / Other'
 ];
+
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+function exportLeaveCsv(filename, rows) {
+  const headers = [
+    'Name', 'Email', 'State', 'District', 'Leave Type', 'Start Date', 'End Date', 'Reason',
+    'Contact Person', 'Contact Phone', 'Responsible Person', 'Status'
+  ];
+  const escapeCsv = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const csv = [
+    headers.map(escapeCsv).join(','),
+    ...rows.map((row) => row.map(escapeCsv).join(','))
+  ].join('\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function matchesMonth(dateValue, month) {
+  if (month === 'all') return true;
+  if (!dateValue) return false;
+  return Number(String(dateValue).slice(5, 7)) === month;
+}
 
 function StatusBadge({ status }) {
   if (status === 'Approved') {
@@ -45,9 +77,13 @@ export default function LeaveModule({
 }) {
   const approverOptions = useMemo(
     () => teamMembers
-      .filter((member) => member.email && member.name)
+      .filter((member) =>
+        member.email &&
+        member.name &&
+        member.email.toLowerCase() !== user.email?.toLowerCase()
+      )
       .sort((a, b) => a.name.localeCompare(b.name)),
-    [teamMembers]
+    [teamMembers, user.email]
   );
   const [form, setForm] = useState({
     leave_type: LEAVE_TYPES[0],
@@ -61,8 +97,15 @@ export default function LeaveModule({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [teamLeaves, setTeamLeaves] = useState([]);
+  const [allTeamLeaves, setAllTeamLeaves] = useState([]);
+  const [loadingAllTeamLeaves, setLoadingAllTeamLeaves] = useState(false);
+  const [allTeamLeavesError, setAllTeamLeavesError] = useState('');
   const [approvalError, setApprovalError] = useState('');
   const [statusFilter, setStatusFilter] = useState('Pending');
+  const [teamLeaveMonth, setTeamLeaveMonth] = useState('all');
+  const [completeLeaveMonth, setCompleteLeaveMonth] = useState('all');
+  const [completeLeaveYear, setCompleteLeaveYear] = useState('all');
+  const [completeLeaveState, setCompleteLeaveState] = useState('all');
 
   const loadTeamLeaves = useCallback(async () => {
     try {
@@ -76,6 +119,29 @@ export default function LeaveModule({
   useEffect(() => {
     queueMicrotask(loadTeamLeaves);
   }, [loadTeamLeaves]);
+
+  useEffect(() => {
+    if (user.role !== 'admin') return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setLoadingAllTeamLeaves(true);
+      setAllTeamLeavesError('');
+    });
+    fetchAllLeaves()
+      .then((leaves) => {
+        if (active) setAllTeamLeaves(leaves);
+      })
+      .catch((err) => {
+        if (active) setAllTeamLeavesError(err.message || 'Unable to load team leave applications.');
+      })
+      .finally(() => {
+        if (active) setLoadingAllTeamLeaves(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user.role]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -102,6 +168,10 @@ export default function LeaveModule({
     );
     if (!responsiblePerson) {
       setError('Select the person responsible for your duties during leave.');
+      return;
+    }
+    if (responsiblePerson.email.toLowerCase() === user.email.toLowerCase()) {
+      setError('You cannot select yourself as the responsible person.');
       return;
     }
 
@@ -157,10 +227,52 @@ export default function LeaveModule({
     }
   };
 
-  const filteredTeamLeaves =
-    statusFilter === 'All'
-      ? teamLeaves
-      : teamLeaves.filter((l) => l.status === statusFilter);
+  const filteredTeamLeaves = teamLeaves.filter((leave) =>
+    (statusFilter === 'All' || leave.status === statusFilter) &&
+    matchesMonth(leave.start_date, teamLeaveMonth)
+  );
+
+  const teamStates = useMemo(
+    () => [...new Set(allTeamLeaves.map((leave) => leave.state).filter(Boolean))].sort(),
+    [allTeamLeaves]
+  );
+
+  const teamLeaveYears = useMemo(
+    () => [...new Set(allTeamLeaves
+      .map((leave) => Number(String(leave.start_date || '').slice(0, 4)))
+      .filter(Number.isFinite))]
+      .sort((a, b) => b - a),
+    [allTeamLeaves]
+  );
+
+  const filteredCompleteTeamLeaves = allTeamLeaves.filter((leave) =>
+    (completeLeaveState === 'all' || leave.state === completeLeaveState) &&
+    (completeLeaveYear === 'all' || Number(String(leave.start_date || '').slice(0, 4)) === completeLeaveYear) &&
+    matchesMonth(leave.start_date, completeLeaveMonth)
+  );
+
+  const downloadTeamLeaves = () => {
+    const monthName = completeLeaveMonth === 'all' ? 'AllMonths' : MONTHS[completeLeaveMonth - 1];
+    const stateName = completeLeaveState === 'all' ? 'AllStates' : completeLeaveState;
+    const yearName = completeLeaveYear === 'all' ? 'AllYears' : completeLeaveYear;
+    exportLeaveCsv(
+      `Team_Leaves_${stateName}_${yearName}_${monthName}.csv`,
+      filteredCompleteTeamLeaves.map((leave) => [
+        leave.user_name,
+        leave.user_email,
+        leave.state,
+        leave.district,
+        leave.leave_type,
+        leave.start_date,
+        leave.end_date,
+        leave.reason,
+        leave.contact_person_name,
+        leave.contact_phone,
+        leave.approver_name || leave.approver_email,
+        leave.status
+      ])
+    );
+  };
 
   return (
     <div className="space-y-5">
@@ -239,7 +351,7 @@ export default function LeaveModule({
               <option value="">-- Select Responsible Person --</option>
               {approverOptions.map((member) => (
                 <option key={member.email} value={member.email}>
-                  {member.name}{member.district ? ` (${member.district})` : ''}
+                  {member.name}
                 </option>
               ))}
             </select>
@@ -332,11 +444,93 @@ export default function LeaveModule({
                     </button>
                   )}
                 </div>
+
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {user.role === 'admin' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Complete Team Leave List</h3>
+              <p className="mt-0.5 text-xs text-slate-500">Admin-only: filter the full team list by state and month</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={completeLeaveState}
+                onChange={(event) => setCompleteLeaveState(event.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                aria-label="Filter team leaves by state"
+              >
+                <option value="all">All States</option>
+                {teamStates.map((state) => (
+                  <option key={state} value={state}>{state}</option>
+                ))}
+              </select>
+              <select
+                value={completeLeaveYear}
+                onChange={(event) => setCompleteLeaveYear(event.target.value === 'all' ? 'all' : Number(event.target.value))}
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                aria-label="Filter team leaves by year"
+              >
+                <option value="all">All Years</option>
+                {teamLeaveYears.map((year) => (
+                  <option key={year} value={year}>{year}</option>
+                ))}
+              </select>
+              <select
+                value={completeLeaveMonth}
+                onChange={(event) => setCompleteLeaveMonth(event.target.value === 'all' ? 'all' : Number(event.target.value))}
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                aria-label="Filter team leaves by month"
+              >
+                <option value="all">All Months</option>
+                {MONTHS.map((month, index) => (
+                  <option key={month} value={index + 1}>{month}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={downloadTeamLeaves}
+                disabled={loadingAllTeamLeaves || filteredCompleteTeamLeaves.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" /> Download Team List
+              </button>
+            </div>
+          </div>
+          {allTeamLeavesError ? (
+            <p className="text-xs text-red-700" role="alert">{allTeamLeavesError}</p>
+          ) : loadingAllTeamLeaves ? (
+            <p className="text-xs text-slate-500" role="status">Loading complete leave list...</p>
+          ) : filteredCompleteTeamLeaves.length === 0 ? (
+            <p className="text-xs text-slate-400">No team leave applications match this filter.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredCompleteTeamLeaves.map((leave) => (
+                <div key={leave.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">{leave.user_name}</div>
+                    <div className="text-xs text-slate-600">
+                      {leave.state}{leave.district ? ` · ${leave.district}` : ''}
+                    </div>
+                    <div className="text-xs text-slate-700">
+                      {leave.leave_type} · {leave.start_date} to {leave.end_date}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Responsible: {leave.approver_name || leave.approver_email || '-'}
+                    </div>
+                  </div>
+                  <StatusBadge status={leave.status} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Leave requests assigned to the selected responsible person */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
@@ -344,19 +538,32 @@ export default function LeaveModule({
             <h3 className="text-sm font-semibold text-slate-900">
               Leave Requests Assigned to You
             </h3>
-            <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
-              {['Pending', 'Approved', 'Rejected', 'All'].map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium ${
-                    statusFilter === st ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={teamLeaveMonth}
+                onChange={(event) => setTeamLeaveMonth(event.target.value === 'all' ? 'all' : Number(event.target.value))}
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                aria-label="Filter assigned leaves by month"
+              >
+                <option value="all">All Months</option>
+                {MONTHS.map((month, index) => (
+                  <option key={month} value={index + 1}>{month}</option>
+                ))}
+              </select>
+              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+                {['Pending', 'Approved', 'Rejected', 'All'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium ${
+                      statusFilter === st ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -374,10 +581,7 @@ export default function LeaveModule({
                 <div key={l.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="text-sm font-semibold text-slate-900">
-                      {l.user_name}{' '}
-                      <span className="text-xs font-normal text-slate-500">
-                        ({l.state}{l.district ? ` - ${l.district}` : ''})
-                      </span>
+                      {l.user_name}
                     </div>
                     <div className="text-xs text-slate-700">
                       {l.leave_type} • {l.start_date} to {l.end_date}

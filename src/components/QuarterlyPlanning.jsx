@@ -13,6 +13,7 @@ import { getProcessCardTheme } from './processCardThemes';
 
 export default function QuarterlyPlanning({
   user,
+  isAdmin = false,
   year,
   quarter,
   workMaster = [],
@@ -118,6 +119,7 @@ export default function QuarterlyPlanning({
   );
 
   const setCount = (processId, val) => {
+    if (!isAdmin) return;
     const num = Math.max(0, parseInt(val, 10) || 0);
     setTargets((prev) => ({ ...prev, [processId]: num }));
     setSavedNotice('');
@@ -139,6 +141,10 @@ export default function QuarterlyPlanning({
   }, [workMaster, targets]);
 
   const confirmSave = async () => {
+    if (!isAdmin) {
+      setError('Only an admin can save or edit quarterly plans.');
+      return;
+    }
     setSaving(true);
     onSavingChange?.(true);
     setError('');
@@ -172,23 +178,23 @@ export default function QuarterlyPlanning({
     const planned = logSummary[w.process_id]?.planned || 0;
     const actual = logSummary[w.process_id]?.actual || 0;
     const pct = goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
-    const Card = planLocked ? 'button' : 'div';
+    const Card = planLocked && isAdmin ? 'button' : 'div';
     const theme = getProcessCardTheme(w.process_id);
 
     return (
       <Card
-        type={planLocked ? 'button' : undefined}
+        type={planLocked && isAdmin ? 'button' : undefined}
         key={w.process_id}
-        onClick={planLocked ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
-        aria-label={planLocked ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        title={planLocked ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        className={planLocked
+        onClick={planLocked && isAdmin ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
+        aria-label={planLocked && isAdmin ? `Select ${goal} dates for ${w.process_name}` : undefined}
+        title={planLocked && isAdmin ? `Select ${goal} dates for ${w.process_name}` : undefined}
+        className={planLocked && isAdmin
           ? `h-full min-h-[132px] w-full cursor-pointer rounded-2xl border p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${theme.card}`
           : `w-full rounded-xl border p-2.5 text-left transition sm:p-3 ${
             goal > 0 ? 'border-zinc-200 bg-white shadow-sm' : 'border-zinc-200 bg-zinc-50/50'
           }`}
       >
-        {planLocked ? (
+        {planLocked || !isAdmin ? (
           <div className="flex h-full min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className={`rounded-lg px-2 py-1 font-mono-tech text-sm font-bold ${theme.goal}`}>
@@ -307,9 +313,10 @@ export default function QuarterlyPlanning({
       <div className="bg-white rounded-3xl border border-zinc-200 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="font-mono-tech text-xs font-bold tracking-[0.12em] uppercase text-zinc-700">
-            {planLocked ? 'Saved Processes' : 'Processes'} ({planLocked
-              ? workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0).length
-              : primaryWorks.length})
+            Select Process for {quarter}
+            {planLocked
+              ? ` (${workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0).length})`
+              : ` (${primaryWorks.length})`}
           </h3>
         </div>
 
@@ -327,7 +334,7 @@ export default function QuarterlyPlanning({
         )}
 
         {/* Additional processes */}
-        {!planLocked && secondaryWorks.length > 0 && (
+        {isAdmin && !planLocked && secondaryWorks.length > 0 && (
           <div className="pt-3 border-t border-zinc-200">
             <button
               type="button"
@@ -356,7 +363,7 @@ export default function QuarterlyPlanning({
 
         {/* Sticky Footer Buttons */}
         <div className="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200">
-          {!planLocked && !showSaveConfirmation && (
+          {isAdmin && !planLocked && !showSaveConfirmation && (
             <button
               type="button"
               onClick={() => {

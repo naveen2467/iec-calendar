@@ -27,6 +27,27 @@ export default function WidgetsBoard({
 }) {
   const quarterId = ['Q1', 'Q2', 'Q3', 'Q4'][Math.floor(monthIndex / 3)] || 'Q1';
   const [qTotals, setQTotals] = useState({ goal: 0, plan: 0, impl: 0 });
+  const [visibleWidgets, setVisibleWidgets] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('iec_widgets_home_v1') || 'null') || {
+        today: true,
+        quarter: true,
+        month: true,
+        leave: true,
+        calendar: true
+      };
+    } catch {
+      return { today: true, quarter: true, month: true, leave: true, calendar: true };
+    }
+  });
+
+  const toggleWidget = (key) => {
+    setVisibleWidgets((current) => {
+      const next = { ...current, [key]: !current[key] };
+      localStorage.setItem('iec_widgets_home_v1', JSON.stringify(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!user?.email) return;
@@ -89,10 +110,30 @@ export default function WidgetsBoard({
     <div className="space-y-4 animate-fade-in">
       <div>
         <h2 className="font-dot text-lg font-extrabold text-[#111111] tracking-tight">QUICK WIDGETS</h2>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {[
+            ['today', 'Today'],
+            ['quarter', 'Quarter'],
+            ['month', 'Month'],
+            ['leave', 'Leave'],
+            ['calendar', 'Calendar']
+          ].map(([key, label]) => (
+            <label key={key} className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-600">
+              <input
+                type="checkbox"
+                checked={visibleWidgets[key]}
+                onChange={() => toggleWidget(key)}
+                className="accent-slate-900"
+              />
+              {label}
+            </label>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* WIDGET 1: TODAY DARK CARD */}
+        {visibleWidgets.today && (
         <div className="n-dark-surface n-widget-dark p-4 flex flex-col justify-between min-h-[170px]">
           <div className="flex items-start justify-between">
             <div>
@@ -135,8 +176,10 @@ export default function WidgetsBoard({
             Log Daily Work →
           </button>
         </div>
+        )}
 
         {/* WIDGET 2: QUARTER GOAL RING */}
+        {visibleWidgets.quarter && (
         <div
           onClick={() => onSwitchTab('quarterly')}
           className="n-widget-card p-4 flex flex-col justify-between min-h-[170px] cursor-pointer group"
@@ -179,9 +222,11 @@ export default function WidgetsBoard({
             Tap to open Quarterly Plan & Graph
           </div>
         </div>
+        )}
 
         {/* WIDGET 3: 2-TILE STACK (MONTH + LEAVE) */}
         <div className="grid grid-cols-2 gap-4">
+          {visibleWidgets.month && (
           <div
             onClick={() => onSwitchTab('calendar')}
             className="n-widget-card p-4 flex flex-col justify-between min-h-[170px] cursor-pointer group"
@@ -198,10 +243,12 @@ export default function WidgetsBoard({
               <div className="font-mono-tech text-[10px] text-neutral-500 uppercase mt-1">Planned</div>
             </div>
             <div className="font-mono-tech text-[10px] font-bold uppercase text-[#D71921] group-hover:underline">
-              Open Daily →
+              Open Monthly Plan →
             </div>
           </div>
+          )}
 
+          {visibleWidgets.leave && (
           <div
             onClick={() => onSwitchTab('leaves')}
             className="n-dark-surface n-widget-dark p-4 flex flex-col justify-between min-h-[170px] cursor-pointer group"
@@ -218,8 +265,10 @@ export default function WidgetsBoard({
               Apply Leave →
             </div>
           </div>
+          )}
         </div>
 
+        {visibleWidgets.calendar && (
         <section className="space-y-3 md:col-span-2 lg:col-span-3">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
@@ -247,6 +296,7 @@ export default function WidgetsBoard({
             onSelectDate={onOpenDate}
           />
         </section>
+        )}
       </div>
     </div>
   );

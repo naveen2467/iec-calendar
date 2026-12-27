@@ -139,7 +139,7 @@ export default function AdminQuarterEditor({
             <option value="">-- Select Team Member --</option>
             {members.map((member) => (
               <option key={member.email} value={member.email}>
-                {member.name} {member.district ? `(${member.district})` : ''}
+                {member.name}
               </option>
             ))}
           </select>

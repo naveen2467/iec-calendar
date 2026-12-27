@@ -8,7 +8,8 @@ import {
   Users,
   RefreshCw,
   LogOut,
-  KeyRound
+  KeyRound,
+  Bell
 } from 'lucide-react';
 import { fetchMetaData, fetchLocations, clearMasterCache } from './services/masterApi';
 import { fetchMonthlyLogs, fetchProcessPlanDates } from './services/logsApi';
@@ -23,6 +24,7 @@ import DayEntryModal from './components/DayEntryModal';
 import ConsolidationView from './components/ConsolidationView';
 import LeaveModule from './components/LeaveModule';
 import TeamDashboard from './components/TeamDashboard';
+import { disablePushNotifications, enablePushNotifications } from './services/pushNotifications';
 
 const SESSION_KEY = 'iec_wc_session_v1';
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
@@ -51,7 +53,7 @@ export default function App() {
   const planningYear = DEFAULT_PLAN_YEAR;
   const [monthIndex, setMonthIndex] = useState(0);
   const [selectedDay, setSelectedDay] = useState(null);
-  const [activeTab, setActiveTab] = useState('quarterly'); // Open quarterly planning after login
+  const [activeTab, setActiveTab] = useState('widgets');
   const [graphRefreshKey, setGraphRefreshKey] = useState(0);
   const [quarterPlanSaving, setQuarterPlanSaving] = useState(false);
   const [graphQuarter, setGraphQuarter] = useState(
@@ -78,6 +80,10 @@ export default function App() {
   const [showPinModal, setShowPinModal] = useState(false);
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState('');
+  const [dailyReminderEnabled, setDailyReminderEnabled] = useState(
+    () => localStorage.getItem('iec_push_reminders_v1') === 'enabled'
+  );
+  const [reminderError, setReminderError] = useState('');
 
   const [user, setUser] = useState(() => {
     try {
@@ -89,6 +95,26 @@ export default function App() {
 
   const isLeadOrAdmin = user?.role === 'admin' || user?.role === 'state_lead';
   const dailyEditableDateRange = getDailyEditableDateRange();
+
+  useEffect(() => {
+    let active = true;
+    if (!('serviceWorker' in navigator)) return undefined;
+    navigator.serviceWorker.getRegistration()
+      .then((registration) => registration?.pushManager.getSubscription())
+      .then((subscription) => {
+        if (!active) return;
+        const enabled = Boolean(subscription);
+        setDailyReminderEnabled(enabled);
+        if (enabled) localStorage.setItem('iec_push_reminders_v1', 'enabled');
+        else localStorage.removeItem('iec_push_reminders_v1');
+      })
+      .catch((error) => {
+        console.error('Unable to check push notification subscription:', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadMaster = async (forceRefresh = false) => {
     setLoadingMeta(true);
@@ -245,8 +271,25 @@ export default function App() {
 
   const handleLogin = (member) => {
     setUser(member);
-    setActiveTab('quarterly');
+    setActiveTab('widgets');
     localStorage.setItem(SESSION_KEY, JSON.stringify(member));
+  };
+
+  const handleDailyReminderToggle = async () => {
+    setReminderError('');
+    try {
+      if (!dailyReminderEnabled) {
+        await enablePushNotifications();
+        setDailyReminderEnabled(true);
+        localStorage.setItem('iec_push_reminders_v1', 'enabled');
+      } else {
+        await disablePushNotifications();
+        setDailyReminderEnabled(false);
+        localStorage.removeItem('iec_push_reminders_v1');
+      }
+    } catch (error) {
+      setReminderError(error.message || 'Unable to update push notification settings.');
+    }
   };
 
   const handleLogout = () => {
@@ -255,7 +298,7 @@ export default function App() {
     setUser(null);
     setLogs([]);
     setMyLeaves([]);
-    setActiveTab('quarterly');
+    setActiveTab('widgets');
     localStorage.removeItem(SESSION_KEY);
   };
 
@@ -299,8 +342,8 @@ export default function App() {
 
   const navTabs = [
     { id: 'widgets', label: 'Widgets', icon: LayoutGrid },
-    { id: 'quarterly', label: 'Plan', icon: Target },
-    { id: 'calendar', label: 'Daily', icon: Calendar },
+    { id: 'quarterly', label: 'Quarterly Plan', icon: Target },
+    { id: 'calendar', label: 'Monthly Plan', icon: Calendar },
     { id: 'leaves', label: 'Leaves', icon: Briefcase },
     { id: 'consolidation', label: 'Reports', icon: BarChart3 },
     ...(isLeadOrAdmin ? [{ id: 'team', label: 'Team', icon: Users }] : [])
@@ -349,6 +392,19 @@ export default function App() {
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
+              onClick={handleDailyReminderToggle}
+              title={dailyReminderEnabled ? 'Disable 8 AM / 8 PM push reminders' : 'Enable 8 AM / 8 PM push reminders'}
+              aria-label={dailyReminderEnabled ? 'Disable daily push reminders' : 'Enable daily push reminders'}
+              className={`p-2 rounded-full border transition ${
+                dailyReminderEnabled
+                  ? 'bg-amber-50 border-amber-300 text-amber-700'
+                  : 'bg-white border-neutral-300 hover:border-black text-neutral-700'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setShowPinModal(true);
                 setPinMsg('');
@@ -375,6 +431,11 @@ export default function App() {
               <span className="hidden lg:inline">Exit</span>
             </button>
           </div>
+          {reminderError && (
+            <p className="absolute right-4 top-16 z-40 max-w-xs rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 shadow-lg" role="alert">
+              {reminderError}
+            </p>
+          )}
         </div>
       </header>
 
@@ -443,6 +504,7 @@ export default function App() {
             <div className="min-w-0 lg:col-span-7">
               <QuarterlyPlanning
                 user={user}
+                isAdmin={user.role === 'admin'}
                 year={planningYear}
                 quarter={graphQuarter}
                 workMaster={meta.work_master}
@@ -602,7 +664,7 @@ export default function App() {
 
       {/* DARK MOBILE BOTTOM DOCK */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111111]/95 backdrop-blur-md border-t border-white/10 grid h-16 px-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111111]/95 backdrop-blur-md border-t border-white/10 grid h-[72px] px-0.5"
         style={{ gridTemplateColumns: `repeat(${navTabs.length}, minmax(0, 1fr))` }}
       >
         {navTabs.map((t) => {
@@ -613,12 +675,12 @@ export default function App() {
               key={t.id}
               type="button"
               onClick={() => activateTab(t.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 font-mono-tech text-[10px] font-bold uppercase transition ${
+              className={`min-w-0 flex flex-col items-center justify-center gap-1 px-0.5 text-center font-mono-tech text-[8px] leading-tight font-bold uppercase transition ${
                 active ? 'text-[#FF3B44]' : 'text-neutral-400'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              {t.label}
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="max-w-full break-words">{t.label}</span>
             </button>
           );
         })}

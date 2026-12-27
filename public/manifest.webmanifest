@@ -1,0 +1,16 @@
+{
+  "name": "IEC Work Calendar",
+  "short_name": "IEC Calendar",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F3F3F0",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

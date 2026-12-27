@@ -34,6 +34,7 @@ export default function TeamDashboard({
   const [selectedDistrict, setSelectedDistrict] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(monthIndex); // 0..11 or 'all'
   const [selectedMember, setSelectedMember] = useState('');
+  const [selectedProcess, setSelectedProcess] = useState('');
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -56,6 +57,14 @@ export default function TeamDashboard({
       !selectedDistrict || member.district === selectedDistrict),
     [stateMembers, selectedDistrict]
   );
+
+  const filteredLogs = useMemo(() => {
+    if (!selectedProcess) return logs;
+    return logs.filter((log) =>
+      log.plan_process_id === selectedProcess ||
+      log.actual_process_id === selectedProcess
+    );
+  }, [logs, selectedProcess]);
 
   useEffect(() => {
     let active = true;
@@ -87,7 +96,7 @@ export default function TeamDashboard({
     let points = 0;
     const activeSet = new Set();
 
-    logs.forEach((l) => {
+    filteredLogs.forEach((l) => {
       activeSet.add(l.user_email);
       if (l.plan_process_id) planned += 1;
       if (l.actual_process_id) {
@@ -105,7 +114,7 @@ export default function TeamDashboard({
       pct,
       points: Number(points.toFixed(1))
     };
-  }, [logs, scopedMembers]);
+  }, [filteredLogs, scopedMembers]);
 
   // Member-wise summary
   const memberRows = useMemo(() => {
@@ -124,7 +133,7 @@ export default function TeamDashboard({
       };
     });
 
-    logs.forEach((l) => {
+    filteredLogs.forEach((l) => {
       const key = l.user_email.toLowerCase();
       if (!map[key]) {
         map[key] = {
@@ -152,12 +161,12 @@ export default function TeamDashboard({
     return Object.values(map)
       .filter((r) => !selectedMember || r.email === selectedMember.toLowerCase())
       .sort((a, b) => b.points - a.points);
-  }, [scopedMembers, logs, selectedMember]);
+  }, [scopedMembers, filteredLogs, selectedMember]);
 
   // Process-wise consolidated summary for filtered team
   const processRows = useMemo(() => {
     const pMap = {};
-    logs.forEach((l) => {
+    filteredLogs.forEach((l) => {
       if (l.plan_process_id) {
         if (!pMap[l.plan_process_id]) pMap[l.plan_process_id] = { planned: 0, actual: 0, points: 0 };
         pMap[l.plan_process_id].planned += 1;
@@ -177,7 +186,7 @@ export default function TeamDashboard({
         total_points: Number((pMap[w.process_id]?.points || 0).toFixed(1))
       }))
       .filter((r) => r.planned > 0 || r.actual > 0);
-  }, [logs, workMaster]);
+  }, [filteredLogs, workMaster]);
 
   const handleExportTeam = () => {
     const period = selectedMonth === 'all' ? `${year}_FullYear` : `${year}_${MONTHS[selectedMonth]}`;
@@ -203,7 +212,7 @@ export default function TeamDashboard({
     <div className="space-y-4">
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-3">
-        <div className="grid grid-cols-1 gap-2.5 flex-1 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 flex-1 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label className="block text-[11px] font-medium text-slate-600 mb-1">State</label>
             <select
@@ -264,9 +273,26 @@ export default function TeamDashboard({
               <option value="">All Members ({scopedMembers.length})</option>
               {scopedMembers.map((m) => (
                 <option key={m.email} value={m.email}>
-                  {m.name} {m.district ? `(${m.district})` : ''}
+                  {m.name}
                 </option>
               ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">Process</label>
+            <select
+              value={selectedProcess}
+              onChange={(e) => setSelectedProcess(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            >
+              <option value="">All Processes</option>
+              {workMaster
+                .filter((work) => work.process_id !== 'LEAVE')
+                .map((work) => (
+                  <option key={work.process_id} value={work.process_id}>
+                    {work.process_name}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
