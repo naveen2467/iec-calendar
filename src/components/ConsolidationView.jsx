@@ -93,7 +93,7 @@ export default function ConsolidationView({ user, year, monthIndex, workMaster =
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="app-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
             My Consolidation ({scope === 'year' ? `Full Year ${year}` : `${MONTHS[monthIndex]} ${year}`})
@@ -135,11 +135,11 @@ export default function ConsolidationView({ user, year, monthIndex, workMaster =
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div className="app-panel app-table-wrap">
         {loading ? (
           <div className="p-6 text-center text-xs text-slate-500">Loading consolidation...</div>
         ) : (
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[650px] border-collapse text-left text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <th className="py-2.5 px-3">Type</th>

@@ -277,9 +277,9 @@ export default function LeaveModule({
   return (
     <div className="space-y-5">
       {/* Apply Leave Form */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-        <h2 className="text-base font-semibold text-slate-900 mb-3 flex items-center gap-2">
-          <PlusCircle className="w-4 h-4 text-slate-700" />
+      <div className="app-panel p-4 sm:p-6">
+        <h2 className="mb-4 flex items-center gap-2 text-base font-bold tracking-tight text-slate-900">
+          <PlusCircle className="h-5 w-5 text-teal-700" />
           Apply for Leave
         </h2>
 
@@ -410,8 +410,8 @@ export default function LeaveModule({
       </div>
 
       {/* My Leave History */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">My Leave Applications</h3>
+      <div className="app-panel p-4 sm:p-6">
+        <h3 className="mb-3 text-sm font-bold text-slate-900">My Leave Applications</h3>
         {myLeaves.length === 0 ? (
           <p className="text-xs text-slate-400">No leave applications submitted yet.</p>
         ) : (
@@ -452,7 +452,7 @@ export default function LeaveModule({
       </div>
 
       {user.role === 'admin' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+        <div className="app-panel p-4 sm:p-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Complete Team Leave List</h3>
@@ -533,7 +533,7 @@ export default function LeaveModule({
       )}
 
       {/* Leave requests assigned to the selected responsible person */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+      <div className="app-panel p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-semibold text-slate-900">
               Leave Requests Assigned to You

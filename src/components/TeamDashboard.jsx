@@ -211,7 +211,7 @@ export default function TeamDashboard({
   return (
     <div className="space-y-4">
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="app-panel flex flex-wrap items-end justify-between gap-3 p-4 sm:p-5">
         <div className="grid grid-cols-1 gap-2.5 flex-1 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label className="block text-[11px] font-medium text-slate-600 mb-1">State</label>
@@ -223,7 +223,7 @@ export default function TeamDashboard({
                 setSelectedDistrict('');
                 setSelectedMember('');
               }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100"
+              className="n-input text-xs disabled:bg-slate-100 disabled:text-slate-500"
             >
               {isAdmin && <option value="">All States</option>}
               {statesList.map((s) => (
@@ -240,7 +240,7 @@ export default function TeamDashboard({
                 setSelectedDistrict(e.target.value);
                 setSelectedMember('');
               }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              className="n-input text-xs"
             >
               <option value="">All Districts</option>
               {districtsList.map((district) => (
@@ -254,7 +254,7 @@ export default function TeamDashboard({
             <select
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              className="n-input text-xs"
             >
               <option value="all">Full Year {year}</option>
               {MONTHS.map((m, idx) => (
@@ -268,7 +268,7 @@ export default function TeamDashboard({
             <select
               value={selectedMember}
               onChange={(e) => setSelectedMember(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              className="n-input text-xs"
             >
               <option value="">All Members ({scopedMembers.length})</option>
               {scopedMembers.map((m) => (
@@ -283,7 +283,7 @@ export default function TeamDashboard({
             <select
               value={selectedProcess}
               onChange={(e) => setSelectedProcess(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              className="n-input text-xs"
             >
               <option value="">All Processes</option>
               {workMaster
@@ -300,7 +300,7 @@ export default function TeamDashboard({
         <button
           type="button"
           onClick={handleExportTeam}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#14263A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1C344A]"
         >
           <Download className="w-3.5 h-3.5" /> Export Team CSV
         </button>
@@ -308,35 +308,35 @@ export default function TeamDashboard({
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
+        <div className="app-panel p-4">
           <div className="text-[11px] text-slate-500">Reporting Members</div>
           <div className="text-xl font-bold text-slate-900 mt-1">
             {kpis.reportingMembers} <span className="text-xs font-normal text-slate-400">/ {kpis.totalMembers}</span>
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
+        <div className="app-panel p-4">
           <div className="text-[11px] text-slate-500">Total Planned</div>
           <div className="text-xl font-bold text-blue-700 mt-1">{kpis.planned}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
+        <div className="app-panel p-4">
           <div className="text-[11px] text-slate-500">Implemented ({kpis.pct}%)</div>
           <div className="text-xl font-bold text-emerald-700 mt-1">{kpis.actual}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
+        <div className="app-panel p-4">
           <div className="text-[11px] text-slate-500">Total Points</div>
           <div className="text-xl font-bold text-slate-900 mt-1">{kpis.points}</div>
         </div>
       </div>
 
       {/* Member-wise Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm text-slate-900">
+      <div className="app-panel app-table-wrap">
+        <div className="border-b border-slate-100 px-4 py-3.5 text-sm font-bold text-slate-900">
           Member-wise Performance
         </div>
         {loading ? (
           <div className="p-6 text-center text-xs text-slate-500">Loading team data...</div>
         ) : (
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[760px] border-collapse text-left text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <th className="py-2.5 px-3">Name</th>
@@ -372,11 +372,11 @@ export default function TeamDashboard({
 
       {/* Process-wise Team Consolidation */}
       {processRows.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-          <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm text-slate-900">
+        <div className="app-panel app-table-wrap">
+          <div className="border-b border-slate-100 px-4 py-3.5 text-sm font-bold text-slate-900">
             Process-wise Team Breakdown
           </div>
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[540px] border-collapse text-left text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <th className="py-2 px-3">ID</th>

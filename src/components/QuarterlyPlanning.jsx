@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Save, ArrowRight, Minus, Plus, CheckCircle2
+  Save, ArrowRight, Minus, Plus, CheckCircle2, Target
 } from 'lucide-react';
 import {
   fetchQuarterReachLogs,
@@ -32,6 +32,7 @@ export default function QuarterlyPlanning({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [planLocked, setPlanLocked] = useState(false);
+  const [editingSavedPlan, setEditingSavedPlan] = useState(false);
   const [showSaveConfirmation, setShowSaveConfirmation] = useState(false);
   const [showSavedPreview, setShowSavedPreview] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
@@ -53,6 +54,7 @@ export default function QuarterlyPlanning({
       if (!active) return;
       setLoading(true);
       setPlanLocked(false);
+      setEditingSavedPlan(false);
       setShowSaveConfirmation(false);
       setShowSavedPreview(false);
       setSavedNotice('');
@@ -118,8 +120,12 @@ export default function QuarterlyPlanning({
     [locations, reachLogs, user?.district]
   );
 
+  const canEditTargets = Boolean(user?.email) &&
+    (!planLocked || (isAdmin && editingSavedPlan));
+  const canSchedulePlan = isAdmin && planLocked && !editingSavedPlan;
+
   const setCount = (processId, val) => {
-    if (!isAdmin) return;
+    if (!canEditTargets) return;
     const num = Math.max(0, parseInt(val, 10) || 0);
     setTargets((prev) => ({ ...prev, [processId]: num }));
     setSavedNotice('');
@@ -141,8 +147,8 @@ export default function QuarterlyPlanning({
   }, [workMaster, targets]);
 
   const confirmSave = async () => {
-    if (!isAdmin) {
-      setError('Only an admin can save or edit quarterly plans.');
+    if (!user?.email || (planLocked && !isAdmin)) {
+      setError('You can create your quarterly plan, but only an admin can edit a saved plan.');
       return;
     }
     setSaving(true);
@@ -161,9 +167,10 @@ export default function QuarterlyPlanning({
 
       await saveQuarterlyGoals(user, year, quarter, payload);
       setPlanLocked(true);
+      setEditingSavedPlan(false);
       setShowSaveConfirmation(false);
       setShowSavedPreview(true);
-      setSavedNotice(`${quarter} ${year} quarterly plan saved and locked for editing.`);
+      setSavedNotice(`${quarter} ${year} plan saved. Admins can edit targets; other users can view only.`);
       onGoalsSaved?.(quarter);
     } catch (err) {
       setError(err.message || 'An error occurred while saving.');
@@ -178,23 +185,23 @@ export default function QuarterlyPlanning({
     const planned = logSummary[w.process_id]?.planned || 0;
     const actual = logSummary[w.process_id]?.actual || 0;
     const pct = goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
-    const Card = planLocked && isAdmin ? 'button' : 'div';
+    const Card = canSchedulePlan ? 'button' : 'div';
     const theme = getProcessCardTheme(w.process_id);
 
     return (
       <Card
-        type={planLocked && isAdmin ? 'button' : undefined}
+        type={canSchedulePlan ? 'button' : undefined}
         key={w.process_id}
-        onClick={planLocked && isAdmin ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
-        aria-label={planLocked && isAdmin ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        title={planLocked && isAdmin ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        className={planLocked && isAdmin
-          ? `h-full min-h-[132px] w-full cursor-pointer rounded-2xl border p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${theme.card}`
-          : `w-full rounded-xl border p-2.5 text-left transition sm:p-3 ${
-            goal > 0 ? 'border-zinc-200 bg-white shadow-sm' : 'border-zinc-200 bg-zinc-50/50'
+        onClick={canSchedulePlan ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
+        aria-label={canSchedulePlan ? `Select ${goal} dates for ${w.process_name}` : undefined}
+        title={canSchedulePlan ? `Select ${goal} dates for ${w.process_name}` : undefined}
+        className={canSchedulePlan
+          ? `h-full min-h-[132px] w-full cursor-pointer rounded-2xl border p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${theme.card}`
+          : `w-full rounded-2xl border p-3.5 text-left transition ${
+            goal > 0 ? 'border-slate-200 bg-white shadow-sm' : 'border-slate-100 bg-slate-50/70'
           }`}
       >
-        {planLocked || !isAdmin ? (
+        {!canEditTargets ? (
           <div className="flex h-full min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className={`rounded-lg px-2 py-1 font-mono-tech text-sm font-bold ${theme.goal}`}>
@@ -229,7 +236,8 @@ export default function QuarterlyPlanning({
               <button
                 type="button"
                 onClick={() => setCount(w.process_id, goal - 1)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-300 bg-white hover:bg-zinc-100"
+                aria-label={`Decrease ${w.process_name} target`}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -238,12 +246,14 @@ export default function QuarterlyPlanning({
                 min="0"
                 value={goal}
                 onChange={(e) => setCount(w.process_id, e.target.value)}
-                className="w-14 rounded-xl border border-zinc-300 bg-white py-1.5 text-center font-mono-tech text-sm font-bold focus:border-zinc-950 focus:outline-none"
+                aria-label={`${w.process_name} quarterly target`}
+                className="w-16 rounded-xl border border-slate-200 bg-slate-50 py-2 text-center text-sm font-bold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setCount(w.process_id, goal + 1)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-300 bg-white hover:bg-zinc-100"
+                aria-label={`Increase ${w.process_name} target`}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -256,13 +266,24 @@ export default function QuarterlyPlanning({
 
   return (
     <div className="space-y-4">
-      {showSaveConfirmation && !planLocked && (
-        <section className="rounded-2xl border border-blue-200 bg-blue-50 p-4" aria-labelledby="quarter-plan-confirm-title">
+      <div className="app-panel flex items-center gap-3 p-4 sm:p-5">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">
+          <Target className="h-5 w-5" />
+        </span>
+        <div>
+          <p className="app-eyebrow">Quarterly planning · {year}</p>
+          <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900">
+            Set your {quarter} targets
+          </h2>
+        </div>
+      </div>
+      {showSaveConfirmation && canEditTargets && (
+        <section className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4 sm:p-5" aria-labelledby="quarter-plan-confirm-title">
           <h3 id="quarter-plan-confirm-title" className="text-sm font-bold text-blue-950">
             Review quarterly plan before saving
           </h3>
           <p className="mt-1 text-xs text-blue-900">
-            Confirming will save and lock these targets. They cannot be edited afterward.
+            Saving locks targets for regular users. An admin can reopen the plan to edit it later.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {workMaster
@@ -310,23 +331,25 @@ export default function QuarterlyPlanning({
       )}
 
       {/* Quarterly process list */}
-      <div className="bg-white rounded-3xl border border-zinc-200 p-4 sm:p-5 space-y-3">
+      <div className="app-panel space-y-4 p-4 sm:p-5">
         <div className="flex items-center justify-between">
-          <h3 className="font-mono-tech text-xs font-bold tracking-[0.12em] uppercase text-zinc-700">
-            Select Process for {quarter}
-            {planLocked
-              ? ` (${workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0).length})`
-              : ` (${primaryWorks.length})`}
+          <h3 className="text-sm font-bold text-slate-800">
+            Choose processes
           </h3>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+            {!canEditTargets
+              ? workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0).length
+              : primaryWorks.length} processes
+          </span>
         </div>
 
         {loading ? (
           <div className="py-8 text-center text-xs text-zinc-500">Loading quarterly plan...</div>
         ) : (
-          <div className={planLocked
+          <div className={!canEditTargets
             ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3'
             : 'space-y-2.5'}>
-            {(planLocked
+            {(!canEditTargets
               ? workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0)
               : primaryWorks
             ).map(renderProcessRow)}
@@ -334,7 +357,7 @@ export default function QuarterlyPlanning({
         )}
 
         {/* Additional processes */}
-        {isAdmin && !planLocked && secondaryWorks.length > 0 && (
+        {canEditTargets && secondaryWorks.length > 0 && (
           <div className="pt-3 border-t border-zinc-200">
             <button
               type="button"
@@ -362,8 +385,22 @@ export default function QuarterlyPlanning({
         )}
 
         {/* Sticky Footer Buttons */}
-        <div className="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200">
-          {isAdmin && !planLocked && !showSaveConfirmation && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          {canSchedulePlan && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingSavedPlan(true);
+                setSavedNotice('');
+                setError('');
+              }}
+              disabled={saving || loading}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-[0.1em] text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Edit Quarterly Plan
+            </button>
+          )}
+          {canEditTargets && !showSaveConfirmation && (
             <button
               type="button"
               onClick={() => {
@@ -375,7 +412,7 @@ export default function QuarterlyPlanning({
               className="inline-flex items-center gap-2 rounded-full bg-[#111111] hover:bg-black text-white px-5 py-2.5 font-mono-tech text-xs font-bold tracking-[0.12em] uppercase disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
-              {saving ? 'SAVING...' : 'SAVE QUARTERLY PLAN'}
+              {saving ? 'SAVING...' : planLocked ? 'UPDATE QUARTERLY PLAN' : 'SAVE QUARTERLY PLAN'}
             </button>
           )}
 

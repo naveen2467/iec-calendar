@@ -12,7 +12,7 @@ function getLogTooltipLines(log) {
   const details = String(log.plan_details || '');
 
   if (log.plan_process_id) {
-    lines.push(`P${log.slot}: ${log.plan_process_name || 'Planned'}`);
+    lines.push(`Plan ${log.slot}: ${log.plan_process_name || 'Planned'}`);
 
     const unitMatch = details.match(/^Unit: (.+?) — ([^\r\n]*)(?:\r?\n|$)/);
     const unitLevel = unitMatch?.[1] ||
@@ -40,7 +40,7 @@ function getLogTooltipLines(log) {
   }
 
   if (log.actual_process_id) {
-    lines.push(`A${log.slot}: ${log.actual_process_name || 'Implemented'}`);
+    lines.push(`Implementation ${log.slot}: ${log.actual_process_name || 'Implemented'}`);
   }
 
   return lines;
@@ -54,8 +54,8 @@ function isPrimaryProcess(processType, slot) {
 
 function getPlanEventColor(processType, slot) {
   return isPrimaryProcess(processType, slot)
-    ? 'border border-sky-500 bg-sky-600 text-white'
-    : 'border border-violet-200 bg-violet-300 text-violet-950';
+    ? 'border border-sky-200 bg-sky-100 text-sky-800'
+    : 'border border-violet-200 bg-violet-100 text-violet-800';
 }
 
 export default function CalendarView({
@@ -120,6 +120,8 @@ export default function CalendarView({
 
   const firstDayOfWeek = new Date(year, monthIndex, 1).getDay();
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const now = new Date();
+  const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const cells = [];
   for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
@@ -138,48 +140,50 @@ export default function CalendarView({
   return (
     <div className="space-y-3">
       {/* Month Switcher + Summary Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#4A4A4A] bg-[#303030] p-4 text-slate-100">
+      <div className="app-panel flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={prevMonth}
-            className="rounded-lg border border-[#555555] p-2 text-slate-200 transition hover:bg-[#414141]"
+            aria-label="Previous month"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <h2 className="min-w-[140px] text-center text-base font-semibold tracking-wide text-slate-100">
+          <h2 className="min-w-[148px] text-center text-sm font-bold tracking-tight text-slate-900 sm:text-base">
             {MONTHS[monthIndex]} {year}
           </h2>
           <button
             type="button"
             onClick={nextMonth}
-            className="rounded-lg border border-[#555555] p-2 text-slate-200 transition hover:bg-[#414141]"
+            aria-label="Next month"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="rounded-lg border border-sky-700/60 bg-sky-900/50 px-2.5 py-1 font-medium text-sky-200">
-            Planned: {stats.planned}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:gap-2 sm:text-xs">
+          <span className="rounded-xl border border-sky-100 bg-sky-50 px-2.5 py-1.5 font-semibold text-sky-800">
+            Plan: {stats.planned}
           </span>
-          <span className="rounded-lg border border-teal-700/60 bg-teal-900/50 px-2.5 py-1 font-medium text-teal-200">
-            Actual: {stats.actual}
+          <span className="rounded-xl border border-teal-100 bg-teal-50 px-2.5 py-1.5 font-semibold text-teal-800">
+            Implementation: {stats.actual}
           </span>
-          <span className="rounded-lg border border-[#555555] bg-[#3A3A3A] px-2.5 py-1 font-medium text-slate-200">
+          <span className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700">
             Points: {stats.points}
           </span>
         </div>
       </div>
 
       {/* Calendar Grid */}
-      <div className="overflow-hidden rounded-2xl border border-[#4A4A4A] bg-[#303030]">
-        <div className="grid grid-cols-7 border-b border-[#4A4A4A] bg-[#303030]">
+      <div className="app-panel overflow-hidden">
+        <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/90">
           {DAYS.map((day, idx) => (
             <div
               key={day}
-              className={`border-r border-[#4A4A4A] py-2 text-center text-[11px] font-semibold tracking-wide ${
-                idx === 0 ? 'text-slate-400' : 'text-slate-300'
+              className={`border-r border-slate-200 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
+                idx === 0 ? 'text-slate-400' : 'text-slate-500'
               }`}
             >
               {day}
@@ -190,13 +194,13 @@ export default function CalendarView({
         <div className="grid grid-cols-7">
           {cells.map((day, idx) => {
             const cellBorder = (idx + 1) % 7 === 0
-              ? 'border-b border-[#4A4A4A]'
-              : 'border-r border-b border-[#4A4A4A]';
+              ? 'border-b border-slate-100'
+              : 'border-r border-b border-slate-100';
             if (!day) {
               return (
                 <div
                   key={`empty-${idx}`}
-                  className={`min-h-[96px] bg-[#303030] ${cellBorder}`}
+                  className={`min-h-[78px] bg-slate-50/50 sm:min-h-[108px] ${cellBorder}`}
                 />
               );
             }
@@ -209,13 +213,16 @@ export default function CalendarView({
               (dateStr < selectableRange.start || dateStr > selectableRange.end);
             const outsideEditableRange = editableDateRange &&
               (dateStr < editableDateRange.start || dateStr > editableDateRange.end);
-            const dayNumberColor = outsideSelectableRange || outsideEditableRange
-              ? 'text-slate-500'
+            const isToday = dateStr === todayDate;
+            const dayNumberColor = isToday
+              ? 'bg-[#14263A] text-white'
+              : outsideSelectableRange || outsideEditableRange
+                ? 'text-slate-400'
               : holiday
-                ? 'text-amber-200'
+                ? 'text-amber-700'
                 : isOnLeave
-                  ? 'text-violet-200'
-                  : 'text-slate-100';
+                  ? 'text-violet-700'
+                  : 'text-slate-700';
             const tooltipLines = [dateStr];
             if (holiday) tooltipLines.push(`Holiday: ${holiday}`);
             if (isOnLeave) tooltipLines.push('On Leave');
@@ -228,28 +235,28 @@ export default function CalendarView({
                 disabled={Boolean(outsideSelectableRange || outsideEditableRange)}
                 onClick={() => onSelectDate(dateStr, holiday)}
                 title={tooltipLines.join('\n')}
-                className={`min-h-[96px] ${cellBorder} flex flex-col gap-1 bg-[#303030] p-1.5 text-left transition-colors hover:bg-[#3A3A3A] focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                className={`min-h-[78px] ${cellBorder} flex flex-col gap-1 bg-white p-1.5 text-left transition-colors hover:bg-teal-50/45 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:min-h-[108px] sm:p-2 ${
                   outsideSelectableRange || outsideEditableRange
-                    ? 'cursor-not-allowed opacity-50'
+                    ? 'cursor-not-allowed bg-slate-50/60 opacity-60'
                     : ''
                 }`}
               >
                 <div className="flex items-center justify-between w-full">
                   <span
-                    className={`text-xs font-bold ${dayNumberColor}`}
+                    className={`flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[11px] font-bold sm:text-xs ${dayNumberColor}`}
                   >
                     {day}
                   </span>
                 </div>
 
                 {holiday && (
-                  <div className="w-full truncate rounded border border-amber-400/30 bg-amber-400/20 px-1 py-0.5 text-[10px] leading-tight text-amber-100">
+                  <div className="w-full truncate rounded-md border border-amber-100 bg-amber-50 px-1 py-0.5 text-[9px] font-medium leading-tight text-amber-800 sm:text-[10px]">
                     {holiday}
                   </div>
                 )}
 
                 {isOnLeave && (
-                  <div className="w-full truncate rounded border border-violet-400/30 bg-violet-400/20 px-1 py-0.5 text-[10px] leading-tight text-violet-100">
+                  <div className="w-full truncate rounded-md border border-violet-100 bg-violet-50 px-1 py-0.5 text-[9px] font-medium leading-tight text-violet-800 sm:text-[10px]">
                     On Leave
                   </div>
                 )}
@@ -257,10 +264,10 @@ export default function CalendarView({
                 {dayLogs.filter((log) => log.plan_process_id).map((log) => (
                   <div
                     key={`plan-${Number(log.slot)}`}
-                    className={`w-full truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
+                    className={`w-full truncate rounded-md px-1 py-0.5 text-[9px] font-medium leading-tight sm:text-[10px] ${
                       getPlanEventColor(log.plan_process_type, log.slot)
                     }`}
-                    title={`P${Number(log.slot)}: ${log.plan_process_name || 'Planned'}`}
+                    title={`Plan ${Number(log.slot)}: ${log.plan_process_name || 'Planned'}`}
                   >
                     P{Number(log.slot)}: {log.plan_process_name || 'Planned'}
                   </div>
@@ -268,8 +275,8 @@ export default function CalendarView({
                 {dayLogs.filter((log) => log.actual_process_id).map((log) => (
                   <div
                     key={`actual-${Number(log.slot)}`}
-                    className="w-full truncate rounded border border-teal-400 bg-teal-500 px-1 py-0.5 text-[10px] leading-tight text-white"
-                    title={`A${Number(log.slot)}: ${log.actual_process_name || 'Implemented'}`}
+                    className="w-full truncate rounded-md border border-teal-200 bg-teal-700 px-1 py-0.5 text-[9px] font-medium leading-tight text-white sm:text-[10px]"
+                    title={`Implementation ${Number(log.slot)}: ${log.actual_process_name || 'Implemented'}`}
                   >
                     A{Number(log.slot)}: {log.actual_process_name || 'Implemented'}
                   </div>

@@ -118,9 +118,9 @@ export default function AdminQuarterEditor({
   };
 
   return (
-    <section className="space-y-4 rounded-2xl border border-amber-200 bg-white p-4 sm:p-5" aria-labelledby="admin-quarter-editor-title">
+    <section className="app-panel space-y-4 border-amber-200 p-4 sm:p-5" aria-labelledby="admin-quarter-editor-title">
       <div>
-        <h3 id="admin-quarter-editor-title" className="text-sm font-bold text-slate-900">
+        <h3 id="admin-quarter-editor-title" className="text-base font-bold tracking-tight text-slate-900">
           Admin Quarter Editor
         </h3>
         <p className="mt-1 text-xs text-slate-600">
@@ -134,7 +134,7 @@ export default function AdminQuarterEditor({
           <select
             value={memberEmail}
             onChange={(event) => setMemberEmail(event.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="n-input mt-1 text-xs"
           >
             <option value="">-- Select Team Member --</option>
             {members.map((member) => (
@@ -150,7 +150,7 @@ export default function AdminQuarterEditor({
           <select
             value={quarter}
             onChange={(event) => setQuarter(event.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="n-input mt-1 text-xs"
           >
             {QUARTERS.map((item) => (
               <option key={item} value={item}>{item} {year}</option>
@@ -169,20 +169,20 @@ export default function AdminQuarterEditor({
         </p>
       ) : (
         <>
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+          <div className="app-table-wrap rounded-2xl border border-slate-200">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-3 py-2.5">
               <h4 className="text-xs font-bold text-slate-800">Quarterly Targets</h4>
               <button
                 type="button"
                 onClick={saveGoals}
                 disabled={savingGoals}
-                className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-[10px] font-bold text-white hover:bg-slate-700 disabled:opacity-50"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#14263A] px-3 py-1.5 text-[10px] font-bold text-white transition hover:bg-[#1C344A] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Save className="h-3 w-3" />
                 {savingGoals ? 'SAVING...' : 'SAVE TARGETS'}
               </button>
             </div>
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[380px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-600">
                   <th className="px-3 py-2 font-semibold">Process</th>
@@ -206,7 +206,7 @@ export default function AdminQuarterEditor({
                           setNotice('');
                         }}
                         aria-label={`${work.process_name} target`}
-                        className="w-full rounded-lg border border-slate-300 px-2 py-1 text-right text-xs text-slate-900"
+                        className="min-h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-right text-xs text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
                       />
                     </td>
                   </tr>
@@ -215,8 +215,8 @@ export default function AdminQuarterEditor({
             </table>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200">
-            <div className="border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+          <div className="overflow-hidden rounded-2xl border border-slate-200">
+            <div className="border-b border-slate-100 bg-slate-50/80 px-3 py-2.5">
               <h4 className="text-xs font-bold text-slate-800">Daily Plan & Implementation Records</h4>
             </div>
             {logs.length === 0 ? (
@@ -225,7 +225,7 @@ export default function AdminQuarterEditor({
               </p>
             ) : (
               <div className="max-h-72 overflow-y-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full min-w-[680px] text-left text-xs">
                   <thead className="sticky top-0 bg-white text-slate-600">
                     <tr className="border-b border-slate-200">
                       <th className="px-3 py-2 font-semibold">Date / Slot</th>
@@ -251,7 +251,7 @@ export default function AdminQuarterEditor({
                             type="button"
                             onClick={() => setSelectedDate(log.log_date)}
                             aria-label={`Edit ${log.log_date} slot ${log.slot}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                            className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 transition hover:bg-slate-50"
                           >
                             <Pencil className="h-3 w-3" />
                             Edit

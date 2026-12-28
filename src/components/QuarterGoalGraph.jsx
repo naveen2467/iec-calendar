@@ -251,11 +251,11 @@ export default function QuarterGoalGraph({
 
   return (
     <div>
-      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-emerald-50 via-white to-sky-50 px-5 py-4">
+      <section className="app-panel overflow-hidden">
+      <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-teal-50 via-white to-sky-50 px-5 py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-teal-600" />
             <h2 className="truncate text-lg font-bold tracking-tight text-slate-900">
               {qMeta.number} // {qMeta.range}
             </h2>
