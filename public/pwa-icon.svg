@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#111111"/>
-  <circle cx="256" cy="256" r="118" fill="none" stroke="#F3F3F0" stroke-width="36"/>
-  <circle cx="362" cy="150" r="42" fill="#D71921"/>
+  <rect width="512" height="512" fill="#f1f5f9"/>
+  <rect x="104" y="126" width="304" height="282" rx="34" fill="#fff" stroke="#1e293b" stroke-width="20"/>
+  <path d="M104 212h304" stroke="#1e293b" stroke-width="20"/>
+  <path d="M184 96v62M328 96v62" stroke="#1e293b" stroke-linecap="round" stroke-width="20"/>
+  <text x="256" y="342" fill="#1e293b" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="700" letter-spacing="2" text-anchor="middle">IEC</text>
 </svg>

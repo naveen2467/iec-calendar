@@ -95,7 +95,7 @@ export async function fetchQuarterReachLogs(userEmail, year, quarter) {
   return shareInFlightRequest(quarterReachLogRequests, key, async () => {
     const { data, error } = await supabase
       .from('daily_logs')
-      .select('plan_process_id, plan_block, plan_cluster, plan_gp, plan_school_name, plan_udise, plan_details, actual_process_id, actual_block, actual_cluster, actual_gp, actual_school_name, actual_udise')
+      .select('log_date, slot, plan_process_id, plan_block, plan_cluster, plan_gp, plan_school_name, plan_udise, plan_details, actual_process_id, actual_block, actual_cluster, actual_gp, actual_school_name, actual_udise')
       .eq('user_email', email)
       .gte('log_date', `${year}-${q.start}`)
       .lte('log_date', `${year}-${q.end}`);

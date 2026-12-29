@@ -67,8 +67,12 @@ export default function CalendarView({
   leaves = [],
   selectableRange = null,
   editableDateRange = null,
+  excludedDates = [],
+  readOnly = false,
+  monthNavigationDisabled = false,
   onSelectDate
 }) {
+  const excludedDateSet = useMemo(() => new Set(excludedDates), [excludedDates]);
   const holidayMap = useMemo(() => {
     const map = {};
     holidays.forEach((h) => {
@@ -145,8 +149,9 @@ export default function CalendarView({
           <button
             type="button"
             onClick={prevMonth}
+            disabled={monthNavigationDisabled}
             aria-label="Previous month"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -156,8 +161,9 @@ export default function CalendarView({
           <button
             type="button"
             onClick={nextMonth}
+            disabled={monthNavigationDisabled}
             aria-label="Next month"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -213,6 +219,7 @@ export default function CalendarView({
               (dateStr < selectableRange.start || dateStr > selectableRange.end);
             const outsideEditableRange = editableDateRange &&
               (dateStr < editableDateRange.start || dateStr > editableDateRange.end);
+            const isExcludedDate = excludedDateSet.has(dateStr);
             const isToday = dateStr === todayDate;
             const dayNumberColor = isToday
               ? 'bg-[#14263A] text-white'
@@ -232,11 +239,11 @@ export default function CalendarView({
               <button
                 key={dateStr}
                 type="button"
-                disabled={Boolean(outsideSelectableRange || outsideEditableRange)}
+                disabled={Boolean(readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate)}
                 onClick={() => onSelectDate(dateStr, holiday)}
                 title={tooltipLines.join('\n')}
                 className={`min-h-[78px] ${cellBorder} flex flex-col gap-1 bg-white p-1.5 text-left transition-colors hover:bg-teal-50/45 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:min-h-[108px] sm:p-2 ${
-                  outsideSelectableRange || outsideEditableRange
+                  readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate
                     ? 'cursor-not-allowed bg-slate-50/60 opacity-60'
                     : ''
                 }`}

@@ -102,10 +102,10 @@ export async function saveDailyLog(payload) {
   return data;
 }
 
-export async function fetchProcessPlanDates(userEmail, processId, startDate, endDate) {
+export async function fetchProcessPlanDates(userEmail, processId, startDate, endDate, requiresUnit = true) {
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('log_date')
+    .select('log_date, plan_details, plan_block, plan_cluster, plan_gp, plan_school_name')
     .eq('user_email', userEmail.toLowerCase())
     .eq('plan_process_id', processId)
     .gte('log_date', startDate)
@@ -113,7 +113,12 @@ export async function fetchProcessPlanDates(userEmail, processId, startDate, end
     .order('log_date', { ascending: true });
 
   if (error) throw error;
-  return [...new Set((data || []).map((row) => row.log_date))];
+  return [...new Set((data || [])
+    .filter((row) => !requiresUnit ||
+      /^Unit:\s*.+?—\s*\S+/m.test(row.plan_details || '') ||
+      Boolean(row.plan_block || row.plan_cluster || row.plan_gp || row.plan_school_name)
+    )
+    .map((row) => row.log_date))];
 }
 
 // Delete a slot.

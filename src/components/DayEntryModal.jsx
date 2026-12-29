@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { X, Plus, Trash2, Save, Calendar as CalIcon } from 'lucide-react';
 import { saveDailyLog, deleteDailyLog } from '../services/logsApi';
+import { fetchMonthlyPlanStatus } from '../services/monthlyPlanApi';
+import { isPrimaryProcessType } from '../lib/processRules';
 
 const REACH_UNITS_BY_PROCESS = {
-  SV: 'School',
-  CS: 'School',
+  SV: 'School, Teacher',
+  CS: 'School, Teacher',
   TC: 'Cluster',
   GESC: 'Gram Panchayat',
   BPM: 'Block',
@@ -26,27 +28,40 @@ const REACH_UNITS_BY_PROCESS = {
 };
 
 const REACH_UNIT_OVERRIDES = {
-  SV: 'School',
-  CS: 'School'
+  SV: 'School, Teacher',
+  CS: 'School, Teacher'
 };
 
 function uniqueSorted(arr) {
   return [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
 
-function getReachUnitLevels(reachUnit, processId) {
-  const configuredUnits = REACH_UNIT_OVERRIDES[processId] ||
-    reachUnit ||
-    REACH_UNITS_BY_PROCESS[processId] ||
-    '';
-  const levels = Array.isArray(configuredUnits)
-    ? configuredUnits
-    : String(configuredUnits).split(',');
-  return uniqueSorted(levels.map((level) => {
-    const normalized = level.trim().toLowerCase();
-    if (normalized === 'gp') return 'Gram Panchayat';
-    return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
-  }));
+function normalizeReachUnitLevel(level) {
+  const normalized = String(level || '').trim().toLowerCase();
+  if (['', 'na', 'n/a', 'none', '-'].includes(normalized)) return '';
+  if (normalized === 'gp') return 'Gram Panchayat';
+  return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function getReachUnitLevels(reachUnit, processId, processName) {
+  const processKey = String(processId || '').trim().toUpperCase();
+  const normalizedProcessName = String(processName || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ');
+  const masterUnitLevels = Array.isArray(reachUnit)
+    ? reachUnit
+    : String(reachUnit || '').split(',');
+  const normalizedMasterUnits = masterUnitLevels.map(normalizeReachUnitLevel).filter(Boolean);
+  const nameOverride = normalizedProcessName === 'district education standing committee meeting'
+    ? ['District']
+    : null;
+  const configuredUnits = nameOverride || (REACH_UNIT_OVERRIDES[processKey]
+    ? String(REACH_UNIT_OVERRIDES[processKey]).split(',')
+    : normalizedMasterUnits.length
+      ? normalizedMasterUnits
+      : String(REACH_UNITS_BY_PROCESS[processKey] || '').split(','));
+  return [...new Set(configuredUnits.map(normalizeReachUnitLevel).filter(Boolean))];
 }
 
 function parsePlanUnit(details) {
@@ -60,6 +75,77 @@ function parseWorkPlanDetails(details) {
   const markerIndex = text.indexOf(marker);
   if (markerIndex >= 0) return text.slice(markerIndex + marker.length);
   return text.startsWith('Unit: ') ? '' : text;
+}
+
+function getActualDetailsFromPlan(details) {
+  const plannedUnit = parsePlanUnit(details);
+  const workDetails = parseWorkPlanDetails(details);
+  const unitIsInHierarchy = ['Block', 'Cluster', 'Gram Panchayat', 'School'].includes(
+    plannedUnit.level
+  );
+  const unitDescription = plannedUnit.level && !unitIsInHierarchy
+    ? `Unit: ${plannedUnit.level} — ${plannedUnit.value}`
+    : '';
+  return [unitDescription, workDetails].filter(Boolean).join('\n');
+}
+
+function findLocationForPlan(locations, plan) {
+  const plannedUnit = parsePlanUnit(plan.plan_details);
+  const unitFieldByLevel = {
+    district: 'district',
+    block: 'block',
+    cluster: 'cluster',
+    'gram panchayat': 'gram_panchayat',
+    school: 'school_name'
+  };
+  const filters = [
+    ['district', plan.district],
+    ['udise_code', plan.plan_udise],
+    ['school_name', plan.plan_school_name],
+    ['gram_panchayat', plan.plan_gp],
+    ['cluster', plan.plan_cluster],
+    ['block', plan.plan_block]
+  ];
+  const unitField = unitFieldByLevel[plannedUnit.level.toLowerCase()];
+  if (unitField && plannedUnit.value &&
+    !filters.some(([field, value]) => field === unitField && value)) {
+    filters.unshift([unitField, plannedUnit.value]);
+  }
+  const activeFilters = filters.filter(([, value]) => value);
+  if (!activeFilters.length) return null;
+  const normalized = (value) => String(value || '').trim().toLowerCase();
+  return locations.find((location) => activeFilters.every(([field, value]) =>
+    normalized(location[field]) === normalized(value)
+  )) || null;
+}
+
+function getPlanLocationHierarchy(locations, plan) {
+  const plannedUnit = parsePlanUnit(plan.plan_details);
+  const level = plannedUnit.level.toLowerCase() ||
+    (plan.plan_school_name ? 'school'
+      : plan.plan_gp ? 'gram panchayat'
+        : plan.plan_cluster ? 'cluster'
+          : plan.plan_block ? 'block' : '');
+  const unitValue = plannedUnit.value ||
+    (level === 'school' ? plan.plan_school_name
+      : level === 'gram panchayat' ? plan.plan_gp
+        : level === 'cluster' ? plan.plan_cluster
+          : level === 'block' ? plan.plan_block : '');
+  const linkedLocation = findLocationForPlan(locations, plan);
+  const isBelowBlock = ['cluster', 'gram panchayat', 'school'].includes(level);
+  const isBelowCluster = ['gram panchayat', 'school'].includes(level);
+  return {
+    district: linkedLocation?.district || '',
+    block: plan.plan_block || (isBelowBlock ? linkedLocation?.block : '') || '',
+    cluster: plan.plan_cluster ||
+      (level === 'cluster' ? unitValue : isBelowCluster ? linkedLocation?.cluster : '') ||
+      '',
+    gramPanchayat: plan.plan_gp ||
+      (level === 'gram panchayat' ? unitValue : level === 'school' ? linkedLocation?.gram_panchayat : '') ||
+      '',
+    school: plan.plan_school_name || (level === 'school' ? unitValue : '') || '',
+    udise: plan.plan_udise || (level === 'school' ? linkedLocation?.udise_code : '') || ''
+  };
 }
 
 function formatPlanUnit(level, value, workPlanDetails = '') {
@@ -92,18 +178,18 @@ function emptySlotState(existing, defaultDistrict = '') {
   };
 }
 
-function prefillActualLocationFromPlan(form, existing) {
+function prefillActualLocationFromPlan(form, existing, locations) {
   if (!existing?.plan_process_id) return form;
-  const plannedUnit = parsePlanUnit(existing.plan_details);
+  const hierarchy = getPlanLocationHierarchy(locations, existing);
   return {
     ...form,
-    actual_block: form.actual_block || existing.plan_block || '',
-    actual_cluster: form.actual_cluster || existing.plan_cluster || '',
-    actual_gp: form.actual_gp || existing.plan_gp ||
-      (plannedUnit.level === 'Gram Panchayat' ? plannedUnit.value : ''),
-    actual_school_name: form.actual_school_name || existing.plan_school_name ||
-      (plannedUnit.level === 'School' ? plannedUnit.value : ''),
-    actual_udise: form.actual_udise || existing.plan_udise || ''
+    district_filter: hierarchy.district || form.district_filter,
+    actual_block: form.actual_block || hierarchy.block,
+    actual_cluster: form.actual_cluster || hierarchy.cluster,
+    actual_gp: form.actual_gp || hierarchy.gramPanchayat,
+    actual_school_name: form.actual_school_name || hierarchy.school,
+    actual_udise: form.actual_udise || hierarchy.udise,
+    actual_details: form.actual_details || getActualDetailsFromPlan(existing.plan_details)
   };
 }
 
@@ -288,15 +374,19 @@ export default function DayEntryModal({
   user,
   quarterPlanProcess = null,
   allowEditingPlannedRecord = false,
+  isMonthlyPlanMode = false,
+  monthlyPlanLocked = false,
+  isImplementationEditable = false,
   onClose,
   onSaved
 }) {
   const slot1Existing = existingLogs.find((l) => Number(l.slot) === 1);
   const slot2Existing = existingLogs.find((l) => Number(l.slot) === 2);
   const scheduledSlot = existingLogs.find((log) => log.plan_process_id);
-  const isPlanningLocked = !quarterPlanProcess &&
-    Boolean(scheduledSlot) &&
-    !allowEditingPlannedRecord;
+  const isPlanningLocked = !quarterPlanProcess && (
+    monthlyPlanLocked ||
+    (Boolean(scheduledSlot) && !allowEditingPlannedRecord)
+  );
 
   const matchingPlanSlot = quarterPlanProcess
     ? Number(existingLogs.find((log) =>
@@ -308,35 +398,52 @@ export default function DayEntryModal({
       Number(log.slot) === slot && log.plan_process_id
     ))
     : null;
+  const quarterPlanSlot = matchingPlanSlot || availablePlanSlot || 1;
   const [activeSlot, setActiveSlot] = useState(
-    matchingPlanSlot || availablePlanSlot || Number(scheduledSlot?.slot) || 1
+    matchingPlanSlot || availablePlanSlot || Number(scheduledSlot?.slot) ||
+      (slot1Existing?.actual_process_id ? 1 : slot2Existing?.actual_process_id ? 2 : 1)
   );
   const [hasSlot2, setHasSlot2] = useState(
     Boolean(slot2Existing || (quarterPlanProcess &&
       (matchingPlanSlot === 2 || availablePlanSlot === 2)))
   );
-  const [mode, setMode] = useState(isPlanningLocked ? 'actual' : 'plan');
+  const initialSlotLog = activeSlot === 1 ? slot1Existing : slot2Existing;
+  const [mode, setMode] = useState(
+    isPlanningLocked || (isImplementationEditable && initialSlotLog?.actual_process_id)
+      ? 'actual'
+      : 'plan'
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const [slot1Form, setSlot1Form] = useState(() => {
     const form = emptySlotState(slot1Existing, user.district);
-    if (quarterPlanProcess && (!slot1Existing?.plan_process_id ||
-      slot1Existing.plan_process_id === quarterPlanProcess.process_id)) {
+    if (quarterPlanProcess && quarterPlanSlot === 1 &&
+      (!slot1Existing?.plan_process_id ||
+        slot1Existing.plan_process_id === quarterPlanProcess.process_id)) {
       form.plan_process_id = quarterPlanProcess.process_id;
     }
-    return isPlanningLocked ? prefillActualLocationFromPlan(form, slot1Existing) : form;
+    return isPlanningLocked
+      ? prefillActualLocationFromPlan(form, slot1Existing, locations)
+      : form;
   });
   const [slot2Form, setSlot2Form] = useState(() => {
     const form = emptySlotState(slot2Existing, user.district);
-    return isPlanningLocked ? prefillActualLocationFromPlan(form, slot2Existing) : form;
+    if (quarterPlanProcess && quarterPlanSlot === 2 &&
+      (!slot2Existing?.plan_process_id ||
+        slot2Existing.plan_process_id === quarterPlanProcess.process_id)) {
+      form.plan_process_id = quarterPlanProcess.process_id;
+    }
+    return isPlanningLocked
+      ? prefillActualLocationFromPlan(form, slot2Existing, locations)
+      : form;
   });
 
   const currentForm = activeSlot === 1 ? slot1Form : slot2Form;
   const setCurrentForm = activeSlot === 1 ? setSlot1Form : setSlot2Form;
   const activeSlotExisting = activeSlot === 1 ? slot1Existing : slot2Existing;
   const isQuarterPlanSlot = Boolean(
-    quarterPlanProcess && mode === 'plan' && activeSlot === 1
+    quarterPlanProcess && mode === 'plan' && activeSlot === quarterPlanSlot
   );
 
   const findWork = (id) => workMaster.find((w) => w.process_id === id);
@@ -346,14 +453,26 @@ export default function DayEntryModal({
   const planWorkForMapping = mode === 'plan'
     ? findWork(planProcessId) || (isQuarterPlanSlot ? quarterPlanProcess : null)
     : null;
+  const isPrimaryPlanProcess = isPrimaryProcessType(planWorkForMapping?.process_type);
   const reachUnitLevels = useMemo(
-    () => getReachUnitLevels(planWorkForMapping?.reach_unit, planWorkForMapping?.process_id),
-    [planWorkForMapping]
+    () => isPrimaryPlanProcess
+      ? getReachUnitLevels(
+        planWorkForMapping?.reach_unit,
+        planWorkForMapping?.process_id,
+        planWorkForMapping?.process_name
+      )
+      : [],
+    [isPrimaryPlanProcess, planWorkForMapping]
   );
   const isMappedPlanSlot = Boolean(
-    mode === 'plan' && planWorkForMapping && (isQuarterPlanSlot || reachUnitLevels.length > 0)
+    mode === 'plan' &&
+    isPrimaryPlanProcess &&
+    planWorkForMapping &&
+    (isQuarterPlanSlot || isMonthlyPlanMode || reachUnitLevels.length > 0)
   );
-  const isRequiredPlanUnit = isMappedPlanSlot && activeSlot === 1;
+  const isSecondaryPlanProcess = Boolean(mode === 'plan' && planWorkForMapping && !isPrimaryPlanProcess);
+  const isRequiredPlanUnit = isMappedPlanSlot &&
+    (Boolean(quarterPlanProcess) || isMonthlyPlanMode || activeSlot === 1);
   const savedPlanUnit = parsePlanUnit(currentForm.plan_details);
   const legacyUnitValues = {
     School: currentForm.plan_school_name,
@@ -392,7 +511,7 @@ export default function DayEntryModal({
     },
     [currentForm.plan_cluster, needsUnitCluster, unitLocations]
   );
-  const unitOptions = useMemo(() => {
+  const unitOptions = (() => {
     switch (selectedUnitLevel.toLowerCase()) {
       case 'district':
         return uniqueSorted(unitLocations.map((location) => location.district));
@@ -409,20 +528,30 @@ export default function DayEntryModal({
       default:
         return [];
     }
-  }, [selectedUnitLevel, selectedUnitLocations, unitLocations, user.state]);
+  })();
+  const selectedPlanLocation = isMappedPlanSlot
+    ? findLocationForPlan(unitLocations, {
+      plan_details: formatPlanUnit(
+        selectedUnitLevel,
+        selectedUnitValue.trim(),
+        parseWorkPlanDetails(currentForm.plan_details)
+      ),
+      plan_cluster: needsUnitCluster ? currentForm.plan_cluster : ''
+    })
+    : null;
 
   const copyPlanToActual = () => {
+    const hierarchy = getPlanLocationHierarchy(locations, currentForm);
     setCurrentForm((prev) => ({
       ...prev,
+      district_filter: hierarchy.district || prev.district_filter,
       actual_process_id: prev.plan_process_id,
-      actual_block: prev.plan_block,
-      actual_cluster: prev.plan_cluster,
-      actual_gp: prev.plan_gp,
-      actual_school_name: prev.plan_school_name,
-      actual_udise: prev.plan_udise,
-      actual_details: parsePlanUnit(prev.plan_details).level
-        ? parseWorkPlanDetails(prev.plan_details)
-        : prev.plan_details
+      actual_block: hierarchy.block,
+      actual_cluster: hierarchy.cluster,
+      actual_gp: hierarchy.gramPanchayat,
+      actual_school_name: hierarchy.school,
+      actual_udise: hierarchy.udise,
+      actual_details: getActualDetailsFromPlan(prev.plan_details)
     }));
   };
 
@@ -430,6 +559,20 @@ export default function DayEntryModal({
     setError('');
     setSaving(true);
     try {
+      if (mode === 'actual' && !isImplementationEditable) {
+        setError('Implementation can only be saved or changed within the 7-day edit window.');
+        return;
+      }
+
+      if (mode === 'plan') {
+        const [planYear, planMonth] = dateStr.split('-').map(Number);
+        const monthlyStatus = await fetchMonthlyPlanStatus(user.email, planYear, planMonth - 1);
+        if (monthlyStatus?.status === 'confirmed') {
+          setError('This month’s plan is confirmed and locked. Ask an admin to reopen it for corrections.');
+          return;
+        }
+      }
+
       const selectedPlanProcessId = isQuarterPlanSlot
         ? quarterPlanProcess.process_id
         : currentForm.plan_process_id;
@@ -490,31 +633,51 @@ export default function DayEntryModal({
         user_email: user.email.toLowerCase(),
         user_name: user.name,
         state: user.state,
-        district: currentForm.district_filter || user.district || null,
+        district: selectedPlanLocation?.district || currentForm.district_filter || user.district || null,
         log_date: dateStr,
         slot: activeSlot,
 
         plan_process_id: planWork?.process_id || null,
         plan_process_name: planWork?.process_name || null,
         plan_process_type: planWork?.process_type || null,
-        plan_block: isMappedPlanSlot
-          ? selectedUnitLevel === 'Block' ? selectedUnitValue.trim() : null
-          : currentForm.plan_block || null,
-        plan_cluster: isMappedPlanSlot
-          ? selectedUnitLevel === 'Cluster'
-            ? selectedUnitValue.trim()
-            : needsUnitCluster ? currentForm.plan_cluster.trim() : null
-          : currentForm.plan_cluster || null,
-        plan_gp: isMappedPlanSlot
-          ? selectedUnitLevel === 'Gram Panchayat' ? selectedUnitValue.trim() : null
-          : currentForm.plan_gp || null,
-        plan_school_name: isMappedPlanSlot
-          ? selectedUnitLevel === 'School' ? selectedUnitValue.trim() : null
-          : currentForm.plan_school_name || null,
-        plan_udise: isMappedPlanSlot && selectedUnitLevel === 'School'
-          ? selectedUnitLocations.find((location) => location.school_name === selectedUnitValue)?.udise_code || null
-          : currentForm.plan_udise || null,
-        plan_details: isMappedPlanSlot
+        plan_block: isSecondaryPlanProcess
+          ? null
+          : isMappedPlanSlot
+            ? selectedUnitLevel === 'Block'
+              ? selectedUnitValue.trim()
+              : ['Cluster', 'Gram Panchayat', 'School'].includes(selectedUnitLevel)
+                ? selectedPlanLocation?.block || null
+                : null
+            : currentForm.plan_block || null,
+        plan_cluster: isSecondaryPlanProcess
+          ? null
+          : isMappedPlanSlot
+            ? selectedUnitLevel === 'Cluster'
+              ? selectedUnitValue.trim()
+              : needsUnitCluster ? currentForm.plan_cluster.trim() : null
+            : currentForm.plan_cluster || null,
+        plan_gp: isSecondaryPlanProcess
+          ? null
+          : isMappedPlanSlot
+            ? selectedUnitLevel === 'Gram Panchayat'
+              ? selectedUnitValue.trim()
+              : selectedUnitLevel === 'School'
+                ? selectedPlanLocation?.gram_panchayat || null
+                : null
+            : currentForm.plan_gp || null,
+        plan_school_name: isSecondaryPlanProcess
+          ? null
+          : isMappedPlanSlot
+            ? selectedUnitLevel === 'School' ? selectedUnitValue.trim() : null
+            : currentForm.plan_school_name || null,
+        plan_udise: isSecondaryPlanProcess
+          ? null
+          : isMappedPlanSlot && selectedUnitLevel === 'School'
+            ? selectedPlanLocation?.udise_code || null
+            : currentForm.plan_udise || null,
+        plan_details: isSecondaryPlanProcess
+          ? parseWorkPlanDetails(currentForm.plan_details) || null
+          : isMappedPlanSlot
           ? hasPlanUnitSelection
             ? formatPlanUnit(
               selectedUnitLevel,
@@ -551,6 +714,14 @@ export default function DayEntryModal({
   const handleDeleteSlot = async () => {
     setSaving(true);
     try {
+      if (activeSlotExisting?.plan_process_id) {
+        const [planYear, planMonth] = dateStr.split('-').map(Number);
+        const monthlyStatus = await fetchMonthlyPlanStatus(user.email, planYear, planMonth - 1);
+        if (monthlyStatus?.status === 'confirmed') {
+          setError('This month’s plan is confirmed and locked. Ask an admin to reopen it for corrections.');
+          return;
+        }
+      }
       await deleteDailyLog(user.email, dateStr, activeSlot);
       await onSaved();
       if (activeSlot === 2) {
@@ -569,12 +740,12 @@ export default function DayEntryModal({
   const prefix = mode; // 'plan' or 'actual'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#14263A]/45 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-[0_24px_80px_rgba(20,38,58,0.25)] sm:max-w-2xl sm:rounded-[28px]">
-        <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white px-4 py-4 sm:px-6">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 p-0 sm:items-center sm:p-4">
+      <div className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[24px] border border-slate-200 bg-white shadow-xl sm:max-w-2xl sm:rounded-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
           <div>
             <div className="flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
                 <CalIcon className="h-4 w-4" />
               </span>
               <div>
@@ -582,7 +753,7 @@ export default function DayEntryModal({
                 <h2 className="text-sm font-bold text-slate-900">{dateStr}</h2>
               </div>
               {holidayName && (
-                <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-semibold text-amber-800">
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
                   Holiday: {holidayName}
                 </span>
               )}
@@ -595,62 +766,77 @@ export default function DayEntryModal({
 
         {/* Slot Switcher */}
         <div className="px-4 pt-3 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveSlot(1)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
-              activeSlot === 1
-                ? 'bg-teal-700 text-white border-teal-700'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            Plan 1
-          </button>
+          {quarterPlanProcess ? (
+            <span className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800">
+              Quarterly target · Plan {quarterPlanSlot}
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSlot(1)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                  activeSlot === 1
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Plan 1
+              </button>
 
-          {hasSlot2 ? (
-            <button
-              type="button"
-              onClick={() => setActiveSlot(2)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
-                activeSlot === 2
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              Plan 2
-            </button>
-          ) : !isPlanningLocked ? (
-            <button
-              type="button"
-              onClick={() => {
-                setHasSlot2(true);
-                setActiveSlot(2);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-              title="Add Plan 2"
-              aria-label="Add Plan 2"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Plan 2
-            </button>
-          ) : null}
+              {hasSlot2 ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveSlot(2)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    activeSlot === 2
+                      ? 'bg-slate-800 text-white border-slate-800'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Plan 2
+                </button>
+              ) : !isPlanningLocked ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasSlot2(true);
+                    setActiveSlot(2);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                  title="Add Plan 2"
+                  aria-label="Add Plan 2"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Plan 2
+                </button>
+              ) : null}
+            </>
+          )}
         </div>
 
         {isPlanningLocked && (
-          <div className="mx-4 mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900" role="status">
-            Planning is locked. The planned location is prefilled when available; verify the implementation location before saving.
+          <div className="mx-4 mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700" role="status">
+            {isMonthlyPlanMode
+              ? 'This monthly plan is confirmed. Plan changes are locked.'
+              : 'Planning is locked. The planned location is prefilled when available; verify the implementation location before saving.'}
+          </div>
+        )}
+        {mode === 'actual' && activeSlotExisting?.actual_process_id && isImplementationEditable && (
+          <div className="mx-4 mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700" role="status">
+            Saved implementation · Change is available within the 7-day edit window.
           </div>
         )}
 
         {/* Plan vs Implementation Tabs */}
-        {!quarterPlanProcess && !isPlanningLocked && (
+        {!quarterPlanProcess && !isMonthlyPlanMode && !isPlanningLocked && (
           <div className="px-4 pt-3">
             <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setMode('plan')}
                 className={`py-1.5 text-xs font-medium rounded-lg transition ${
-                  mode === 'plan' ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  mode === 'plan' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Plan
@@ -659,7 +845,7 @@ export default function DayEntryModal({
                 type="button"
                 onClick={() => setMode('actual')}
                 className={`py-1.5 text-xs font-medium rounded-lg transition ${
-                  mode === 'actual' ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  mode === 'actual' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Implementation
@@ -674,16 +860,16 @@ export default function DayEntryModal({
             <button
               type="button"
               onClick={copyPlanToActual}
-              className="rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+              className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-200"
             >
               Same as Plan
             </button>
           )}
 
           {isQuarterPlanSlot ? (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-emerald-800">Quarterly goal process</p>
-              <p className="mt-0.5 text-sm font-semibold text-emerald-950">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <p className="text-[11px] font-medium text-slate-600">Quarterly goal process</p>
+              <p className="mt-0.5 text-sm font-semibold text-slate-900">
                 {quarterPlanProcess.process_name}
               </p>
             </div>
@@ -718,13 +904,20 @@ export default function DayEntryModal({
                 </option>
               ))}
             </select>
+            {mode === 'plan' && planWorkForMapping && (
+              <p className="mt-1.5 break-words text-xs font-semibold leading-4 text-slate-700">
+                {planWorkForMapping.process_name}
+              </p>
+            )}
           </div>
           )}
 
           {isMappedPlanSlot ? (
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                 <h3 className="text-xs font-bold text-slate-800">
-                Select a process-related unit{isRequiredPlanUnit ? '' : ' (optional)'}
+                {isMonthlyPlanMode
+                  ? 'Select the required reach unit for this primary process'
+                  : `Select a process-related unit${isRequiredPlanUnit ? '' : ' (optional)'}`}
               </h3>
               {reachUnitLevels.length === 0 ? (
                 <p className="text-xs text-red-700">No reach unit is configured for this process.</p>
@@ -856,7 +1049,7 @@ export default function DayEntryModal({
                 </>
               )}
             </div>
-          ) : (
+          ) : isSecondaryPlanProcess ? null : (
             <LocationSelectors
               prefix={prefix}
               form={currentForm}
@@ -872,13 +1065,13 @@ export default function DayEntryModal({
             </label>
             <textarea
               rows={2}
-              value={isMappedPlanSlot
+              value={isMappedPlanSlot || isSecondaryPlanProcess
                 ? parseWorkPlanDetails(currentForm.plan_details)
                 : currentForm[`${prefix}_details`]}
               onChange={(event) =>
                 setCurrentForm((prev) => ({
                   ...prev,
-                  [`${prefix}_details`]: isMappedPlanSlot
+                  [`${prefix}_details`]: isMappedPlanSlot || isSecondaryPlanProcess
                     ? selectedUnitValue.trim()
                       ? formatPlanUnit(
                         selectedUnitLevel,
@@ -890,7 +1083,7 @@ export default function DayEntryModal({
                 }))
               }
               placeholder="Meeting agenda, school focus, or visit details..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/10"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-500/10"
             />
           </div>
 
@@ -902,7 +1095,7 @@ export default function DayEntryModal({
               value={currentForm.remarks}
               onChange={(e) => setCurrentForm((prev) => ({ ...prev, remarks: e.target.value }))}
               placeholder="Optional remarks"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/10"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-500/10"
             />
           </div>
           )}
@@ -937,7 +1130,11 @@ export default function DayEntryModal({
             className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#14263A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1C344A] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Save className="w-3.5 h-3.5" />
-            {saving ? 'Saving...' : isPlanningLocked ? 'Save Implementation' : `Save Slot ${activeSlot}`}
+            {saving
+              ? 'Saving...'
+              : mode === 'actual'
+                ? activeSlotExisting?.actual_process_id ? 'Update Implementation' : 'Save Implementation'
+                : `Save Slot ${activeSlot}`}
           </button>
         </div>
       </div>

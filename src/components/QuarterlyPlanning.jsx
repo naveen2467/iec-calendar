@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Save, ArrowRight, Minus, Plus, CheckCircle2, Target
 } from 'lucide-react';
@@ -6,10 +6,16 @@ import {
   fetchQuarterReachLogs,
   fetchQuarterlyGoals,
   fetchQuarterLogSummary,
-  saveQuarterlyGoals
+  saveQuarterlyGoals,
+  QUARTER_RANGES
 } from '../services/quarterlyApi';
 import { buildCoeReachSummary } from '../lib/coeReach';
-import { getProcessCardTheme } from './processCardThemes';
+import { isPrimaryProcessType } from '../lib/processRules';
+
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
 
 export default function QuarterlyPlanning({
   user,
@@ -21,7 +27,8 @@ export default function QuarterlyPlanning({
   onProceedToCalendar,
   onSavingChange,
   onGoalsSaved,
-  onScheduleProcess
+  onScheduleProcess,
+  onStartMonthlyPlan
 }) {
   const [targets, setTargets] = useState({}); // { [process_id]: number }
   const [logSummary, setLogSummary] = useState({}); // { [process_id]: { planned, actual } }
@@ -35,17 +42,39 @@ export default function QuarterlyPlanning({
   const [editingSavedPlan, setEditingSavedPlan] = useState(false);
   const [showSaveConfirmation, setShowSaveConfirmation] = useState(false);
   const [showSavedPreview, setShowSavedPreview] = useState(false);
-  const [savedNotice, setSavedNotice] = useState('');
+  const [monthlyPlanMonth, setMonthlyPlanMonth] = useState(null);
   const [error, setError] = useState('');
+  const reviewSectionRef = useRef(null);
+
+  const quarterRange = QUARTER_RANGES[quarter];
+  const quarterMonths = useMemo(() => {
+    const start = Number(quarterRange.start.slice(0, 2)) - 1;
+    const end = Number(quarterRange.end.slice(0, 2)) - 1;
+    return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+  }, [quarterRange]);
+  const defaultPlanMonth = quarterMonths.includes(new Date().getMonth())
+    ? new Date().getMonth()
+    : quarterMonths[0];
+  const selectedPlanMonth = quarterMonths.includes(monthlyPlanMonth)
+    ? monthlyPlanMonth
+    : defaultPlanMonth;
 
   const primaryWorks = useMemo(
-    () => workMaster.filter((w) => w.process_type === 'Pri'),
+    () => workMaster.filter((w) => isPrimaryProcessType(w.process_type)),
     [workMaster]
   );
   const secondaryWorks = useMemo(
-    () => workMaster.filter((w) => w.process_type !== 'Pri' && w.process_id !== 'LEAVE'),
+    () => workMaster.filter((w) =>
+      !isPrimaryProcessType(w.process_type) && w.process_id !== 'LEAVE'
+    ),
     [workMaster]
   );
+
+  useEffect(() => {
+    if (showSaveConfirmation) {
+      reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [showSaveConfirmation]);
 
   useEffect(() => {
     if (!user?.email) return;
@@ -57,7 +86,6 @@ export default function QuarterlyPlanning({
       setEditingSavedPlan(false);
       setShowSaveConfirmation(false);
       setShowSavedPreview(false);
-      setSavedNotice('');
       setError('');
       setTargets({});
       setLogSummary({});
@@ -122,13 +150,75 @@ export default function QuarterlyPlanning({
 
   const canEditTargets = Boolean(user?.email) &&
     (!planLocked || (isAdmin && editingSavedPlan));
-  const canSchedulePlan = isAdmin && planLocked && !editingSavedPlan;
+  const canSchedulePlan = planLocked && !editingSavedPlan;
+
+  const scheduledDatesByProcess = useMemo(() => {
+    const assignments = {};
+    const workById = new Map(workMaster.map((work) => [work.process_id, work]));
+    reachLogs.forEach((log) => {
+      if (!log.plan_process_id) return;
+      const hasUnit = /^Unit:\s*.+?—\s*\S+/m.test(log.plan_details || '') ||
+        Boolean(log.plan_block || log.plan_cluster || log.plan_gp || log.plan_school_name);
+      if (
+        (isPrimaryProcessType(workById.get(log.plan_process_id)?.process_type) && !hasUnit) ||
+        !log.log_date
+      ) return;
+      if (!assignments[log.plan_process_id]) assignments[log.plan_process_id] = new Set();
+      assignments[log.plan_process_id].add(log.log_date);
+    });
+    return assignments;
+  }, [reachLogs, workMaster]);
+
+  const scheduleReadyWorks = useMemo(
+    () => workMaster.filter((work) =>
+      work.process_id !== 'LEAVE' &&
+      Number(targets[work.process_id] || 0) > 0
+    ),
+    [workMaster, targets]
+  );
+  const pendingPrimaryWorks = primaryWorks.filter((work) =>
+    Number(targets[work.process_id] || 0) > 0 &&
+    (scheduledDatesByProcess[work.process_id]?.size || 0) <
+      Number(targets[work.process_id] || 0)
+  );
+  const orderedPrimaryWorks = [
+    ...pendingPrimaryWorks,
+    ...primaryWorks.filter((work) => !pendingPrimaryWorks.includes(work))
+  ];
+  const orderedScheduleWorks = [
+    ...pendingPrimaryWorks,
+    ...scheduleReadyWorks.filter((work) => !pendingPrimaryWorks.includes(work))
+  ];
+  const pendingPrimaryAssignmentCount = pendingPrimaryWorks.reduce(
+    (total, work) => total + Math.max(
+      0,
+      Number(targets[work.process_id] || 0) -
+        (scheduledDatesByProcess[work.process_id]?.size || 0)
+    ),
+    0
+  );
+  const allQuarterTargetsScheduled = planLocked &&
+    scheduleReadyWorks.length > 0 &&
+    scheduleReadyWorks.every((work) =>
+      (scheduledDatesByProcess[work.process_id]?.size || 0) >=
+        Number(targets[work.process_id] || 0)
+    );
+  const scheduledAssignmentCount = scheduleReadyWorks.reduce(
+    (total, work) => total + Math.min(
+      Number(targets[work.process_id] || 0),
+      scheduledDatesByProcess[work.process_id]?.size || 0
+    ),
+    0
+  );
+  const targetAssignmentCount = scheduleReadyWorks.reduce(
+    (total, work) => total + Number(targets[work.process_id] || 0),
+    0
+  );
 
   const setCount = (processId, val) => {
     if (!canEditTargets) return;
     const num = Math.max(0, parseInt(val, 10) || 0);
     setTargets((prev) => ({ ...prev, [processId]: num }));
-    setSavedNotice('');
   };
 
   const stats = useMemo(() => {
@@ -154,7 +244,6 @@ export default function QuarterlyPlanning({
     setSaving(true);
     onSavingChange?.(true);
     setError('');
-    setSavedNotice('');
     try {
       const payload = workMaster
         .filter((w) => w.process_id !== 'LEAVE')
@@ -170,7 +259,6 @@ export default function QuarterlyPlanning({
       setEditingSavedPlan(false);
       setShowSaveConfirmation(false);
       setShowSavedPreview(true);
-      setSavedNotice(`${quarter} ${year} plan saved. Admins can edit targets; other users can view only.`);
       onGoalsSaved?.(quarter);
     } catch (err) {
       setError(err.message || 'An error occurred while saving.');
@@ -184,19 +272,20 @@ export default function QuarterlyPlanning({
     const goal = Number(targets[w.process_id] || 0);
     const planned = logSummary[w.process_id]?.planned || 0;
     const actual = logSummary[w.process_id]?.actual || 0;
+    const scheduled = scheduledDatesByProcess[w.process_id]?.size || 0;
     const pct = goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
-    const Card = canSchedulePlan ? 'button' : 'div';
-    const theme = getProcessCardTheme(w.process_id);
+    const canScheduleThisProcess = canSchedulePlan && goal > 0 && scheduled < goal;
+    const Card = canScheduleThisProcess ? 'button' : 'div';
 
     return (
       <Card
-        type={canSchedulePlan ? 'button' : undefined}
+        type={canScheduleThisProcess ? 'button' : undefined}
         key={w.process_id}
-        onClick={canSchedulePlan ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
-        aria-label={canSchedulePlan ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        title={canSchedulePlan ? `Select ${goal} dates for ${w.process_name}` : undefined}
-        className={canSchedulePlan
-          ? `h-full min-h-[132px] w-full cursor-pointer rounded-2xl border p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${theme.card}`
+        onClick={canScheduleThisProcess ? () => onScheduleProcess?.(w, goal, quarter, year) : undefined}
+        aria-label={canScheduleThisProcess ? `Select dates and units for ${w.process_name}` : undefined}
+        title={canScheduleThisProcess ? `Select dates and units for ${w.process_name}` : undefined}
+        className={canScheduleThisProcess
+          ? 'h-full min-h-[132px] w-full cursor-pointer rounded-2xl border border-slate-300 bg-slate-50 p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-100 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500'
           : `w-full rounded-2xl border p-3.5 text-left transition ${
             goal > 0 ? 'border-slate-200 bg-white shadow-sm' : 'border-slate-100 bg-slate-50/70'
           }`}
@@ -204,31 +293,46 @@ export default function QuarterlyPlanning({
         {!canEditTargets ? (
           <div className="flex h-full min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className={`rounded-lg px-2 py-1 font-mono-tech text-sm font-bold ${theme.goal}`}>
+              <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono-tech text-sm font-bold text-slate-800">
                 {goal}
               </span>
+              {canScheduleThisProcess && (
+                <span className="rounded-full bg-slate-800 px-2 py-1 text-[9px] font-bold text-white">
+                  ACTION NEEDED
+                </span>
+              )}
             </div>
-            <div className="min-h-8 text-xs font-semibold leading-4 text-zinc-900 line-clamp-2">
+            <div className="min-h-8 whitespace-normal break-words text-xs font-semibold leading-4 text-zinc-900">
               {w.process_name}
             </div>
             <div className="mt-auto">
               <div className="mb-1.5 flex items-center justify-between gap-1 text-[10px] font-medium text-zinc-700">
-                <span>Plan <b className="text-blue-800">{planned}</b></span>
-                <span>Done <b className="text-emerald-800">{actual}</b></span>
+                <span>Dates <b className="text-slate-800">{scheduled}/{goal}</b></span>
+                <span>Done <b className="text-slate-800">{actual}</b></span>
                 <span>{pct}%</span>
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/80">
-                <div className={`h-full rounded-full ${theme.progress}`} style={{ width: `${pct}%` }} />
+              {canScheduleThisProcess && (
+                <p className="mb-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-800">
+                  Select {isPrimaryProcessType(w.process_type) ? 'date + unit' : 'date'} · {goal - scheduled} left
+                </p>
+              )}
+              {planned > 0 && (
+                <p className="mb-1 text-[9px] text-slate-500">{planned} total planned entries</p>
+              )}
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+                <div className="h-full rounded-full bg-slate-600" style={{ width: `${pct}%` }} />
               </div>
             </div>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <span className="truncate text-xs font-semibold text-zinc-900">{w.process_name}</span>
+              <span className="whitespace-normal break-words text-xs font-semibold leading-4 text-zinc-900">
+                {w.process_name}
+              </span>
               <div className="mt-1 flex flex-wrap items-center gap-x-2.5 text-[10px] text-zinc-600">
-                <span>Plan <b className="text-blue-700">{planned}</b></span>
-                <span>Done <b className="text-emerald-700">{actual}</b></span>
+                <span>Plan <b className="text-slate-800">{planned}</b></span>
+                <span>Done <b className="text-slate-800">{actual}</b></span>
                 {goal > 0 && <span>{pct}% complete</span>}
               </div>
             </div>
@@ -247,7 +351,7 @@ export default function QuarterlyPlanning({
                 value={goal}
                 onChange={(e) => setCount(w.process_id, e.target.value)}
                 aria-label={`${w.process_name} quarterly target`}
-                className="w-16 rounded-xl border border-slate-200 bg-slate-50 py-2 text-center text-sm font-bold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                className="w-16 rounded-xl border border-slate-200 bg-slate-50 py-2 text-center text-sm font-bold text-slate-900 focus:border-slate-500 focus:bg-white focus:outline-none"
               />
               <button
                 type="button"
@@ -267,7 +371,7 @@ export default function QuarterlyPlanning({
   return (
     <div className="space-y-4">
       <div className="app-panel flex items-center gap-3 p-4 sm:p-5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700">
           <Target className="h-5 w-5" />
         </span>
         <div>
@@ -278,11 +382,11 @@ export default function QuarterlyPlanning({
         </div>
       </div>
       {showSaveConfirmation && canEditTargets && (
-        <section className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4 sm:p-5" aria-labelledby="quarter-plan-confirm-title">
-          <h3 id="quarter-plan-confirm-title" className="text-sm font-bold text-blue-950">
+        <section ref={reviewSectionRef} className="scroll-mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5" aria-labelledby="quarter-plan-confirm-title">
+          <h3 id="quarter-plan-confirm-title" className="text-sm font-bold text-slate-900">
             Review quarterly plan before saving
           </h3>
-          <p className="mt-1 text-xs text-blue-900">
+          <p className="mt-1 text-xs text-slate-700">
             Saving locks targets for regular users. An admin can reopen the plan to edit it later.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -291,7 +395,7 @@ export default function QuarterlyPlanning({
               .map((work) => (
                 <div
                   key={work.process_id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
                 >
                   <span className="min-w-0 truncate text-zinc-800">
                     {work.process_name}
@@ -302,11 +406,11 @@ export default function QuarterlyPlanning({
                 </div>
               ))}
             {stats.activeProcesses === 0 && (
-              <p className="text-xs text-blue-900">No process targets have been entered.</p>
+              <p className="text-xs text-slate-700">No process targets have been entered.</p>
             )}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs font-bold text-blue-950">Total quarterly goal: {stats.totalGoal}</p>
+            <p className="text-xs font-bold text-slate-900">Total quarterly goal: {stats.totalGoal}</p>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -350,9 +454,24 @@ export default function QuarterlyPlanning({
             ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3'
             : 'space-y-2.5'}>
             {(!canEditTargets
-              ? workMaster.filter((work) => Number(targets[work.process_id] || 0) > 0)
-              : primaryWorks
+              ? orderedScheduleWorks
+              : orderedPrimaryWorks
             ).map(renderProcessRow)}
+          </div>
+        )}
+        {!planLocked && stats.activeProcesses > 0 && (
+          <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+            Save the quarterly targets first. Then schedule every primary process by selecting its quarter date and reach unit; unfinished primary processes will appear at the top.
+          </p>
+        )}
+        {canSchedulePlan && pendingPrimaryAssignmentCount > 0 && (
+          <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5" role="status">
+            <p className="text-xs font-bold text-slate-900">
+              Primary process scheduling needed: {pendingPrimaryAssignmentCount} date and unit assignment{pendingPrimaryAssignmentCount === 1 ? '' : 's'} remaining.
+            </p>
+            <p className="mt-1 text-[11px] text-slate-700">
+              Tap a highlighted primary process to select its quarter date and reach unit.
+            </p>
           </div>
         )}
 
@@ -377,13 +496,6 @@ export default function QuarterlyPlanning({
             {error}
           </div>
         )}
-        {savedNotice && planLocked && (
-          <div className="inline-flex items-center gap-1.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2" role="status" aria-live="polite">
-            <CheckCircle2 className="w-4 h-4" />
-            {savedNotice}
-          </div>
-        )}
-
         {/* Sticky Footer Buttons */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
           {canSchedulePlan && (
@@ -391,7 +503,6 @@ export default function QuarterlyPlanning({
               type="button"
               onClick={() => {
                 setEditingSavedPlan(true);
-                setSavedNotice('');
                 setError('');
               }}
               disabled={saving || loading}
@@ -405,7 +516,6 @@ export default function QuarterlyPlanning({
               type="button"
               onClick={() => {
                 setError('');
-                setSavedNotice('');
                 setShowSaveConfirmation(true);
               }}
               disabled={saving || loading}
@@ -416,20 +526,63 @@ export default function QuarterlyPlanning({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onProceedToCalendar}
-            className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 px-4 py-2.5 font-mono-tech text-xs font-bold tracking-[0.1em] uppercase"
-          >
-            GO TO CALENDAR
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {!planLocked && (
+            <button
+              type="button"
+              onClick={onProceedToCalendar}
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 px-4 py-2.5 font-mono-tech text-xs font-bold tracking-[0.1em] uppercase"
+            >
+              GO TO CALENDAR
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
+        {canSchedulePlan && (
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">Next: create the monthly plan</h4>
+                <p className="mt-1 text-xs text-slate-700">
+                  {reachLoading
+                    ? 'Checking quarterly date and unit assignments...'
+                    : `${scheduledAssignmentCount} of ${targetAssignmentCount} target dates have a unit assigned.`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor="monthly-plan-month">Month to plan</label>
+                <select
+                  id="monthly-plan-month"
+                  value={selectedPlanMonth}
+                  onChange={(event) => setMonthlyPlanMonth(Number(event.target.value))}
+                  className="min-h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800"
+                >
+                  {quarterMonths.map((month) => (
+                    <option key={month} value={month}>{MONTHS[month]} {year}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onStartMonthlyPlan?.(year, selectedPlanMonth)}
+                  disabled={!allQuarterTargetsScheduled || reachLoading}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Plan this month
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {!allQuarterTargetsScheduled && !reachLoading && (
+              <p className="mt-2 text-[11px] text-slate-700">
+                Assign a distinct quarter date and unit for every target before starting the monthly plan.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {planLocked && !loading && (
         <section
-          className="rounded-3xl border border-emerald-200 bg-white p-4 shadow-sm sm:p-5"
+          className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
           aria-labelledby="coe-reach-title"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -442,7 +595,7 @@ export default function QuarterlyPlanning({
               </p>
             </div>
             {coeReach.hasDistrict && coeReach.clusterCount > 0 && (
-              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-800">
+              <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
                 {coeReach.clusterCount} COE clusters
               </span>
             )}
@@ -467,58 +620,58 @@ export default function QuarterlyPlanning({
           ) : (
             <>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3">
-                  <h4 className="text-xs font-bold text-sky-950">GP Reach</h4>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                  <h4 className="text-xs font-bold text-slate-900">GP Reach</h4>
                   <div className="mt-2 space-y-2.5">
                     <div>
-                      <div className="flex items-center justify-between text-[11px] text-sky-900">
+                      <div className="flex items-center justify-between text-[11px] text-slate-700">
                         <span>Planned</span>
                         <b>{coeReach.gpPlannedPercent}% · {coeReach.gpPlanned}/{coeReach.gpTotal}</b>
                       </div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white">
                         <div
-                          className="h-full rounded-full bg-blue-500"
+                          className="h-full rounded-full bg-slate-500"
                           style={{ width: `${coeReach.gpPlannedPercent}%` }}
                         />
                       </div>
                     </div>
                     <div>
-                      <div className="flex items-center justify-between text-[11px] text-sky-900">
+                      <div className="flex items-center justify-between text-[11px] text-slate-700">
                         <span>Actual</span>
                         <b>{coeReach.gpPercent}% · {coeReach.gpReached}/{coeReach.gpTotal}</b>
                       </div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white">
                         <div
-                          className="h-full rounded-full bg-emerald-500"
+                          className="h-full rounded-full bg-slate-800"
                           style={{ width: `${coeReach.gpPercent}%` }}
                         />
                       </div>
                     </div>
                   </div>
                 </div>
-                <div className="rounded-2xl border border-violet-200 bg-violet-50 p-3">
-                  <h4 className="text-xs font-bold text-violet-950">School Reach</h4>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                  <h4 className="text-xs font-bold text-slate-900">School Reach</h4>
                   <div className="mt-2 space-y-2.5">
                     <div>
-                      <div className="flex items-center justify-between text-[11px] text-violet-900">
+                      <div className="flex items-center justify-between text-[11px] text-slate-700">
                         <span>Planned</span>
                         <b>{coeReach.schoolPlannedPercent}% · {coeReach.schoolPlanned}/{coeReach.schoolTotal}</b>
                       </div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white">
                         <div
-                          className="h-full rounded-full bg-blue-500"
+                          className="h-full rounded-full bg-slate-500"
                           style={{ width: `${coeReach.schoolPlannedPercent}%` }}
                         />
                       </div>
                     </div>
                     <div>
-                      <div className="flex items-center justify-between text-[11px] text-violet-900">
+                      <div className="flex items-center justify-between text-[11px] text-slate-700">
                         <span>Actual</span>
                         <b>{coeReach.schoolPercent}% · {coeReach.schoolReached}/{coeReach.schoolTotal}</b>
                       </div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white">
                         <div
-                          className="h-full rounded-full bg-emerald-500"
+                          className="h-full rounded-full bg-slate-800"
                           style={{ width: `${coeReach.schoolPercent}%` }}
                         />
                       </div>
@@ -539,7 +692,7 @@ export default function QuarterlyPlanning({
                       </li>
                     ))}
                     {coeReach.gpNotReached.length === 0 && (
-                      <li className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-800">
+                      <li className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-slate-700">
                         All COE GPs have actual implementation.
                       </li>
                     )}
@@ -556,7 +709,7 @@ export default function QuarterlyPlanning({
                       </li>
                     ))}
                     {coeReach.schoolNotReached.length === 0 && (
-                      <li className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-800">
+                      <li className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-slate-700">
                         All COE schools have actual implementation.
                       </li>
                     )}
@@ -577,33 +730,49 @@ export default function QuarterlyPlanning({
             className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
           >
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-slate-700" />
               <div>
                 <h2 id="saved-quarter-plan-title" className="text-lg font-bold text-slate-900">
                   Quarterly Plan Saved
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  {quarter} {year} is saved and locked. Review your targets below.
+                  {quarter} {year} targets are saved. Assign a quarter date and unit for each target below.
                 </p>
               </div>
             </div>
 
             <div className="mt-4 space-y-2">
-              {workMaster
-                .filter((work) => work.process_id !== 'LEAVE' && Number(targets[work.process_id] || 0) > 0)
-                .map((work) => (
+              {orderedScheduleWorks.map((work) => {
+                  const goal = Number(targets[work.process_id] || 0);
+                  const scheduled = scheduledDatesByProcess[work.process_id]?.size || 0;
+                  return (
                   <div
                     key={work.process_id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"
                   >
-                    <span className="min-w-0 truncate font-medium text-slate-800">
+                    <span className="min-w-0 flex-1 whitespace-normal break-words font-medium leading-4 text-slate-800">
                       {work.process_name}
                     </span>
-                    <span className="shrink-0 rounded-lg bg-emerald-100 px-2 py-1 font-bold text-emerald-800">
-                      {targets[work.process_id]}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700">
+                        {scheduled}/{goal} assigned
+                      </span>
+                      {scheduled < goal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSavedPreview(false);
+                            onScheduleProcess?.(work, goal, quarter, year);
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-slate-800 transition hover:bg-slate-100"
+                        >
+                          Select dates & units
+                        </button>
+                      )}
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               {stats.activeProcesses === 0 && (
                 <p className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-600">
                   No process targets were added.
@@ -612,8 +781,15 @@ export default function QuarterlyPlanning({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-              <p className="text-sm font-bold text-slate-800">Total quarterly goal: {stats.totalGoal}</p>
-              <div className="flex gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-800">Total quarterly goal: {stats.totalGoal}</p>
+                {!allQuarterTargetsScheduled && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Monthly planning unlocks after all target dates and units are selected.
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowSavedPreview(false)}
@@ -621,16 +797,31 @@ export default function QuarterlyPlanning({
                 >
                   Done
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowSavedPreview(false);
-                    onProceedToCalendar?.();
-                  }}
-                  className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800"
-                >
-                  Open Calendar
-                </button>
+                {allQuarterTargetsScheduled && (
+                  <>
+                    <label className="sr-only" htmlFor="saved-monthly-plan-month">Month to plan</label>
+                    <select
+                      id="saved-monthly-plan-month"
+                      value={selectedPlanMonth}
+                      onChange={(event) => setMonthlyPlanMonth(Number(event.target.value))}
+                      className="min-h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800"
+                    >
+                      {quarterMonths.map((month) => (
+                        <option key={month} value={month}>{MONTHS[month]} {year}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSavedPreview(false);
+                        onStartMonthlyPlan?.(year, selectedPlanMonth);
+                      }}
+                      className="rounded-full bg-slate-800 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-900"
+                    >
+                      Start monthly plan
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </section>
