@@ -6,6 +6,35 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const UNIT_LEVELS = [
+  { name: 'District', color: 'border-[#CBD5DF] bg-[#EEF2F6] text-[#14263A]' },
+  { name: 'Block', color: 'border-[#A8D9D2] bg-[#E2F2EF] text-[#0F766E]' },
+  { name: 'Cluster', color: 'border-[#B8DCD6] bg-[#EAF5F3] text-[#0F766E]' },
+  { name: 'Gram Panchayat', color: 'border-[#C5D2DE] bg-[#E7EDF2] text-[#14263A]' },
+  { name: 'School', color: 'border-[#B8DCD6] bg-[#EAF5F3] text-[#0F766E]' },
+  { name: 'State', color: 'border-[#A8D9D2] bg-[#E2F2EF] text-[#0F766E]' }
+];
+
+function getPlanUnitLevel(log) {
+  const details = String(log.plan_details || '');
+  const unitMatch = details.match(/^Unit: (.+?) — ([^\r\n]*)(?:\r?\n|$)/);
+  return unitMatch?.[1] ||
+    (log.plan_school_name ? 'School'
+      : log.plan_gp ? 'Gram Panchayat'
+        : log.plan_cluster ? 'Cluster'
+          : log.plan_block ? 'Block' : '');
+}
+
+function getPlanUnitValue(log) {
+  const details = String(log.plan_details || '');
+  const unitMatch = details.match(/^Unit: (.+?) — ([^\r\n]*)(?:\r?\n|$)/);
+  return unitMatch?.[2] ||
+    log.plan_school_name ||
+    log.plan_gp ||
+    log.plan_cluster ||
+    log.plan_block ||
+    '';
+}
 
 function getLogTooltipLines(log) {
   const lines = [];
@@ -13,19 +42,8 @@ function getLogTooltipLines(log) {
 
   if (log.plan_process_id) {
     lines.push(`Plan ${log.slot}: ${log.plan_process_name || 'Planned'}`);
-
-    const unitMatch = details.match(/^Unit: (.+?) — ([^\r\n]*)(?:\r?\n|$)/);
-    const unitLevel = unitMatch?.[1] ||
-      (log.plan_school_name ? 'School'
-        : log.plan_gp ? 'Gram Panchayat'
-          : log.plan_cluster ? 'Cluster'
-            : log.plan_block ? 'Block' : '');
-    const unitValue = unitMatch?.[2] ||
-      log.plan_school_name ||
-      log.plan_gp ||
-      log.plan_cluster ||
-      log.plan_block ||
-      '';
+    const unitLevel = getPlanUnitLevel(log);
+    const unitValue = getPlanUnitValue(log);
 
     if (unitValue) lines.push(`${unitLevel || 'Unit'}: ${unitValue}`);
     if (log.plan_cluster && !(unitLevel === 'Cluster' && unitValue === log.plan_cluster)) {
@@ -41,21 +59,17 @@ function getLogTooltipLines(log) {
 
   if (log.actual_process_id) {
     lines.push(`Implementation ${log.slot}: ${log.actual_process_name || 'Implemented'}`);
+    if (log.actual_details) lines.push(`Implementation Details: ${log.actual_details}`);
   }
+  if (log.remarks) lines.push(`Remarks: ${log.remarks}`);
 
   return lines;
 }
 
-function isPrimaryProcess(processType, slot) {
-  return processType
-    ? processType === 'Pri'
-    : Number(slot) === 1;
-}
-
-function getPlanEventColor(processType, slot) {
-  return isPrimaryProcess(processType, slot)
-    ? 'border border-sky-200 bg-sky-100 text-sky-800'
-    : 'border border-violet-200 bg-violet-100 text-violet-800';
+function getPlanEventColor(log) {
+  const unitLevel = getPlanUnitLevel(log).toLowerCase();
+  const unitColor = UNIT_LEVELS.find((unit) => unit.name.toLowerCase() === unitLevel)?.color;
+  return `border ${unitColor || 'border-[#DCE4E9] bg-[#F4F7FA] text-[#526274]'}`;
 }
 
 export default function CalendarView({
@@ -189,7 +203,7 @@ export default function CalendarView({
             <div
               key={day}
               className={`border-r border-slate-200 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
-                idx === 0 ? 'text-slate-400' : 'text-slate-500'
+                idx === 0 ? 'bg-[#E8F4F2] text-[#0F766E]' : 'text-slate-500'
               }`}
             >
               {day}
@@ -221,6 +235,7 @@ export default function CalendarView({
               (dateStr < editableDateRange.start || dateStr > editableDateRange.end);
             const isExcludedDate = excludedDateSet.has(dateStr);
             const isToday = dateStr === todayDate;
+            const isSunday = idx % 7 === 0;
             const dayNumberColor = isToday
               ? 'bg-[#14263A] text-white'
               : outsideSelectableRange || outsideEditableRange
@@ -229,6 +244,8 @@ export default function CalendarView({
                 ? 'text-amber-700'
                 : isOnLeave
                   ? 'text-violet-700'
+                  : isSunday
+                    ? 'bg-[#DCEFEB] text-[#0F766E]'
                   : 'text-slate-700';
             const tooltipLines = [dateStr];
             if (holiday) tooltipLines.push(`Holiday: ${holiday}`);
@@ -242,7 +259,9 @@ export default function CalendarView({
                 disabled={Boolean(readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate)}
                 onClick={() => onSelectDate(dateStr, holiday)}
                 title={tooltipLines.join('\n')}
-                className={`min-h-[78px] ${cellBorder} flex flex-col gap-1 bg-white p-1.5 text-left transition-colors hover:bg-teal-50/45 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:min-h-[108px] sm:p-2 ${
+                className={`min-h-[78px] ${cellBorder} flex flex-col gap-1 p-1.5 text-left transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:min-h-[108px] sm:p-2 ${
+                  isSunday ? 'bg-[#F0F7F5] hover:bg-[#E5F2EF]' : 'bg-white hover:bg-teal-50/45'
+                } ${
                   readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate
                     ? 'cursor-not-allowed bg-slate-50/60 opacity-60'
                     : ''
@@ -272,9 +291,14 @@ export default function CalendarView({
                   <div
                     key={`plan-${Number(log.slot)}`}
                     className={`w-full truncate rounded-md px-1 py-0.5 text-[9px] font-medium leading-tight sm:text-[10px] ${
-                      getPlanEventColor(log.plan_process_type, log.slot)
+                      getPlanEventColor(log)
                     }`}
-                    title={`Plan ${Number(log.slot)}: ${log.plan_process_name || 'Planned'}`}
+                    title={[
+                      `Plan ${Number(log.slot)}: ${log.plan_process_name || 'Planned'}`,
+                      getPlanUnitLevel(log) && getPlanUnitValue(log)
+                        ? `${getPlanUnitLevel(log)}: ${getPlanUnitValue(log)}`
+                        : ''
+                    ].filter(Boolean).join('\n')}
                   >
                     P{Number(log.slot)}: {log.plan_process_name || 'Planned'}
                   </div>

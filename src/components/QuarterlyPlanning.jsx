@@ -176,6 +176,9 @@ export default function QuarterlyPlanning({
     ),
     [workMaster, targets]
   );
+  const requiredScheduleWorks = scheduleReadyWorks.filter((work) =>
+    isPrimaryProcessType(work.process_type)
+  );
   const pendingPrimaryWorks = primaryWorks.filter((work) =>
     Number(targets[work.process_id] || 0) > 0 &&
     (scheduledDatesByProcess[work.process_id]?.size || 0) <
@@ -197,20 +200,20 @@ export default function QuarterlyPlanning({
     ),
     0
   );
-  const allQuarterTargetsScheduled = planLocked &&
+  const allPrimaryTargetsScheduled = planLocked &&
     scheduleReadyWorks.length > 0 &&
-    scheduleReadyWorks.every((work) =>
+    requiredScheduleWorks.every((work) =>
       (scheduledDatesByProcess[work.process_id]?.size || 0) >=
         Number(targets[work.process_id] || 0)
     );
-  const scheduledAssignmentCount = scheduleReadyWorks.reduce(
+  const scheduledAssignmentCount = requiredScheduleWorks.reduce(
     (total, work) => total + Math.min(
       Number(targets[work.process_id] || 0),
       scheduledDatesByProcess[work.process_id]?.size || 0
     ),
     0
   );
-  const targetAssignmentCount = scheduleReadyWorks.reduce(
+  const targetAssignmentCount = requiredScheduleWorks.reduce(
     (total, work) => total + Number(targets[work.process_id] || 0),
     0
   );
@@ -298,7 +301,7 @@ export default function QuarterlyPlanning({
               </span>
               {canScheduleThisProcess && (
                 <span className="rounded-full bg-slate-800 px-2 py-1 text-[9px] font-bold text-white">
-                  ACTION NEEDED
+                  {isPrimaryProcessType(w.process_type) ? 'ACTION NEEDED' : 'OPTIONAL'}
                 </span>
               )}
             </div>
@@ -313,7 +316,7 @@ export default function QuarterlyPlanning({
               </div>
               {canScheduleThisProcess && (
                 <p className="mb-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-800">
-                  Select {isPrimaryProcessType(w.process_type) ? 'date + unit' : 'date'} · {goal - scheduled} left
+                  {isPrimaryProcessType(w.process_type) ? 'Required · date + unit' : 'Optional · date + unit'} · {goal - scheduled} left
                 </p>
               )}
               {planned > 0 && (
@@ -461,7 +464,7 @@ export default function QuarterlyPlanning({
         )}
         {!planLocked && stats.activeProcesses > 0 && (
           <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
-            Save the quarterly targets first. Then schedule every primary process by selecting its quarter date and reach unit; unfinished primary processes will appear at the top.
+            Save the quarterly targets first. Then schedule each primary process date and reach unit before monthly planning. Secondary process dates are optional.
           </p>
         )}
         {canSchedulePlan && pendingPrimaryAssignmentCount > 0 && (
@@ -545,7 +548,9 @@ export default function QuarterlyPlanning({
                 <p className="mt-1 text-xs text-slate-700">
                   {reachLoading
                     ? 'Checking quarterly date and unit assignments...'
-                    : `${scheduledAssignmentCount} of ${targetAssignmentCount} target dates have a unit assigned.`}
+                    : requiredScheduleWorks.length === 0
+                      ? 'No primary process dates are required. Secondary process dates are optional.'
+                      : `${scheduledAssignmentCount} of ${targetAssignmentCount} primary process target dates have a unit assigned.`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -563,7 +568,7 @@ export default function QuarterlyPlanning({
                 <button
                   type="button"
                   onClick={() => onStartMonthlyPlan?.(year, selectedPlanMonth)}
-                  disabled={!allQuarterTargetsScheduled || reachLoading}
+                  disabled={!allPrimaryTargetsScheduled || reachLoading}
                   className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Plan this month
@@ -571,9 +576,9 @@ export default function QuarterlyPlanning({
                 </button>
               </div>
             </div>
-            {!allQuarterTargetsScheduled && !reachLoading && (
+            {!allPrimaryTargetsScheduled && !reachLoading && (
               <p className="mt-2 text-[11px] text-slate-700">
-                Assign a distinct quarter date and unit for every target before starting the monthly plan.
+                Assign a distinct quarter date and unit for every primary process target before starting the monthly plan. Secondary process dates are optional.
               </p>
             )}
           </div>
@@ -736,7 +741,7 @@ export default function QuarterlyPlanning({
                   Quarterly Plan Saved
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  {quarter} {year} targets are saved. Assign a quarter date and unit for each target below.
+                  {quarter} {year} targets are saved. Assign quarter dates and reach units for primary process targets. Secondary process dates are optional.
                 </p>
               </div>
             </div>
@@ -757,6 +762,11 @@ export default function QuarterlyPlanning({
                       <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700">
                         {scheduled}/{goal} assigned
                       </span>
+                      {!isPrimaryProcessType(work.process_type) && (
+                        <span className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600">
+                          Optional
+                        </span>
+                      )}
                       {scheduled < goal && (
                         <button
                           type="button"
@@ -783,9 +793,9 @@ export default function QuarterlyPlanning({
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
               <div>
                 <p className="text-sm font-bold text-slate-800">Total quarterly goal: {stats.totalGoal}</p>
-                {!allQuarterTargetsScheduled && (
+                {!allPrimaryTargetsScheduled && (
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Monthly planning unlocks after all target dates and units are selected.
+                    Monthly planning unlocks after primary process dates and units are selected. Secondary process dates are optional.
                   </p>
                 )}
               </div>
@@ -797,7 +807,7 @@ export default function QuarterlyPlanning({
                 >
                   Done
                 </button>
-                {allQuarterTargetsScheduled && (
+                {allPrimaryTargetsScheduled && (
                   <>
                     <label className="sr-only" htmlFor="saved-monthly-plan-month">Month to plan</label>
                     <select

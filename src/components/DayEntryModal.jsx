@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { X, Plus, Trash2, Save, Calendar as CalIcon } from 'lucide-react';
+import { X, Plus, Trash2, Save, Info, Calendar as CalIcon } from 'lucide-react';
 import { saveDailyLog, deleteDailyLog } from '../services/logsApi';
 import { fetchMonthlyPlanStatus } from '../services/monthlyPlanApi';
 import { isPrimaryProcessType } from '../lib/processRules';
@@ -55,6 +55,8 @@ function getReachUnitLevels(reachUnit, processId, processName) {
   const normalizedMasterUnits = masterUnitLevels.map(normalizeReachUnitLevel).filter(Boolean);
   const nameOverride = normalizedProcessName === 'district education standing committee meeting'
     ? ['District']
+    : normalizedProcessName === 'block level gp sec vlws meeting'
+      ? ['Block']
     : null;
   const configuredUnits = nameOverride || (REACH_UNIT_OVERRIDES[processKey]
     ? String(REACH_UNIT_OVERRIDES[processKey]).split(',')
@@ -376,6 +378,7 @@ export default function DayEntryModal({
   allowEditingPlannedRecord = false,
   isMonthlyPlanMode = false,
   monthlyPlanLocked = false,
+  readOnly = false,
   isImplementationEditable = false,
   onClose,
   onSaved
@@ -409,7 +412,9 @@ export default function DayEntryModal({
   );
   const initialSlotLog = activeSlot === 1 ? slot1Existing : slot2Existing;
   const [mode, setMode] = useState(
-    isPlanningLocked || (isImplementationEditable && initialSlotLog?.actual_process_id)
+    readOnly
+      ? 'plan'
+      : isPlanningLocked || (isImplementationEditable && initialSlotLog?.actual_process_id)
       ? 'actual'
       : 'plan'
   );
@@ -447,6 +452,19 @@ export default function DayEntryModal({
   );
 
   const findWork = (id) => workMaster.find((w) => w.process_id === id);
+  const readOnlyUnit = parsePlanUnit(activeSlotExisting?.plan_details);
+  const readOnlyUnitLevel = readOnlyUnit.level ||
+    (activeSlotExisting?.plan_school_name ? 'School'
+      : activeSlotExisting?.plan_gp ? 'Gram Panchayat'
+        : activeSlotExisting?.plan_cluster ? 'Cluster'
+          : activeSlotExisting?.plan_block ? 'Block' : '');
+  const readOnlyUnitValue = readOnlyUnit.value ||
+    activeSlotExisting?.plan_school_name ||
+    activeSlotExisting?.plan_gp ||
+    activeSlotExisting?.plan_cluster ||
+    activeSlotExisting?.plan_block ||
+    '';
+  const readOnlyPlanDetails = parseWorkPlanDetails(activeSlotExisting?.plan_details);
   const planProcessId = isQuarterPlanSlot
     ? quarterPlanProcess.process_id
     : currentForm.plan_process_id;
@@ -738,6 +756,8 @@ export default function DayEntryModal({
   };
 
   const prefix = mode; // 'plan' or 'actual'
+  const [dateYear, dateMonth, dateDay] = dateStr.split('-').map(Number);
+  const isSundayDate = new Date(dateYear, dateMonth - 1, dateDay).getDay() === 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 p-0 sm:items-center sm:p-4">
@@ -752,6 +772,11 @@ export default function DayEntryModal({
                 <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">Daily entry</p>
                 <h2 className="text-sm font-bold text-slate-900">{dateStr}</h2>
               </div>
+              {readOnly && (
+                <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-bold text-slate-700">
+                  Read only
+                </span>
+              )}
               {holidayName && (
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-700">
                   Holiday: {holidayName}
@@ -767,8 +792,8 @@ export default function DayEntryModal({
         {/* Slot Switcher */}
         <div className="px-4 pt-3 flex items-center gap-2">
           {quarterPlanProcess ? (
-            <span className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800">
-              Quarterly target · Plan {quarterPlanSlot}
+            <span className="rounded-lg border border-[#14263A] bg-[#14263A] px-3 py-1.5 text-xs font-semibold text-white">
+              Plan {quarterPlanSlot}
             </span>
           ) : (
             <>
@@ -822,6 +847,12 @@ export default function DayEntryModal({
               : 'Planning is locked. The planned location is prefilled when available; verify the implementation location before saving.'}
           </div>
         )}
+        {isMonthlyPlanMode && !monthlyPlanLocked && isSundayDate && (
+          <div className="mx-4 mt-3 flex items-start gap-2 rounded-xl border border-[#B8DCD6] bg-[#EAF5F3] px-3 py-2.5 text-xs font-medium text-[#0F766E]" role="note">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Sunday plans are optional. Add one only if work is scheduled.</span>
+          </div>
+        )}
         {mode === 'actual' && activeSlotExisting?.actual_process_id && isImplementationEditable && (
           <div className="mx-4 mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700" role="status">
             Saved implementation · Change is available within the 7-day edit window.
@@ -856,6 +887,52 @@ export default function DayEntryModal({
 
         {/* Form Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+          {readOnly ? (
+            <section className="space-y-4" aria-label="Monthly plan details">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                <p className="text-[11px] font-semibold text-slate-500">Plan process</p>
+                <p className="mt-1 text-sm font-bold text-[#14263A]">
+                  {activeSlotExisting?.plan_process_name ||
+                    findWork(activeSlotExisting?.plan_process_id)?.process_name ||
+                    'No planned process saved for this date.'}
+                </p>
+              </div>
+              {readOnlyUnitLevel && readOnlyUnitValue && (
+                <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
+                  <p className="text-[11px] font-semibold text-slate-500">{readOnlyUnitLevel}</p>
+                  <p className="mt-1 text-sm font-semibold text-[#14263A]">{readOnlyUnitValue}</p>
+                </div>
+              )}
+              {readOnlyPlanDetails && (
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">Plan details</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{readOnlyPlanDetails}</p>
+                </div>
+              )}
+              {activeSlotExisting?.actual_process_id && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Implementation</p>
+                  <p className="mt-1 text-sm font-bold text-[#14263A]">
+                    {activeSlotExisting.actual_process_name || 'Implemented'}
+                  </p>
+                  {activeSlotExisting.actual_details && (
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                      {activeSlotExisting.actual_details}
+                    </p>
+                  )}
+                </div>
+              )}
+              {activeSlotExisting?.remarks && (
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">Remarks</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                    {activeSlotExisting.remarks}
+                  </p>
+                </div>
+              )}
+            </section>
+          ) : (
+          <>
           {mode === 'actual' && currentForm.plan_process_id && (
             <button
               type="button"
@@ -868,8 +945,8 @@ export default function DayEntryModal({
 
           {isQuarterPlanSlot ? (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-slate-600">Quarterly goal process</p>
-              <p className="mt-0.5 text-sm font-semibold text-slate-900">
+              <p className="text-[11px] font-semibold text-[#14263A]">Quarterly plan for process</p>
+              <p className="mt-0.5 text-sm font-bold text-[#102236]">
                 {quarterPlanProcess.process_name}
               </p>
             </div>
@@ -1049,15 +1126,17 @@ export default function DayEntryModal({
                 </>
               )}
             </div>
-          ) : isSecondaryPlanProcess ? null : (
-            <LocationSelectors
-              prefix={prefix}
-              form={currentForm}
-              setForm={setCurrentForm}
-              locations={locations}
-              user={user}
-            />
-          )}
+          ) : isSecondaryPlanProcess ? null
+            : isMonthlyPlanMode && mode === 'plan' && !planWorkForMapping ? null
+              : (
+                <LocationSelectors
+                  prefix={prefix}
+                  form={currentForm}
+                  setForm={setCurrentForm}
+                  locations={locations}
+                  user={user}
+                />
+              )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1105,11 +1184,23 @@ export default function DayEntryModal({
               {error}
             </div>
           )}
+          </>
+          )}
         </div>
 
         {/* Footer Actions */}
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/80 px-4 py-3.5 sm:px-6">
-          {!isPlanningLocked && (activeSlot === 1 ? slot1Existing : slot2Existing) ? (
+          {readOnly ? (
+            <div className="flex w-full justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl bg-[#14263A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1C344A]"
+              >
+                Close
+              </button>
+            </div>
+          ) : !isPlanningLocked && (activeSlot === 1 ? slot1Existing : slot2Existing) ? (
             <button
               type="button"
               onClick={handleDeleteSlot}

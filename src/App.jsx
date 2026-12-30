@@ -226,7 +226,7 @@ export default function App() {
       const activeGoals = goals.filter((goal) => Number(goal.target_count) > 0);
       if (activeGoals.length === 0) {
         setPlanningGateNotice(
-          `Save the ${quarter} ${planYear} quarterly plan and schedule its planned processes before adding daily or monthly plans or implementation.`
+          `Save the ${quarter} ${planYear} quarterly plan and schedule its primary processes before adding daily or monthly plans or implementation.`
         );
         setPlanningYear(planYear);
         setYear(planYear);
@@ -253,16 +253,13 @@ export default function App() {
       });
 
       const incompleteGoal = activeGoals.find((goal) =>
+        isPrimaryProcessType(goalTypes.get(goal.process_id)) &&
         (plannedDatesByProcess.get(goal.process_id)?.size || 0) <
           Number(goal.target_count)
       );
       if (incompleteGoal) {
-        const processType = goalTypes.get(incompleteGoal.process_id);
-        const assignmentRequirement = isPrimaryProcessType(processType)
-          ? 'distinct dates and reach units'
-          : 'distinct dates';
         setPlanningGateNotice(
-          `Complete the ${quarter} ${planYear} quarterly schedule first: assign ${assignmentRequirement} to all ${Number(incompleteGoal.target_count)} target entries for ${incompleteGoal.process_name}.`
+          `Complete the ${quarter} ${planYear} primary process schedule first: assign distinct dates and reach units to all ${Number(incompleteGoal.target_count)} target entries for ${incompleteGoal.process_name}.`
         );
         setPlanningYear(planYear);
         setYear(planYear);
@@ -320,7 +317,7 @@ export default function App() {
       dates: [],
       loading: true,
       error: '',
-      allTargetsScheduled: false,
+      primaryTargetsScheduled: false,
       monthlyPlanMonth: initialMonth
     });
     setActiveTab('calendar');
@@ -627,7 +624,13 @@ export default function App() {
           selection.quarter
         );
         const activeGoals = goals.filter((goal) => Number(goal.target_count) > 0);
-        const assignments = await Promise.all(activeGoals.map(async (goal) => {
+        const primaryGoals = activeGoals.filter((goal) => {
+          const goalProcess = meta.work_master.find(
+            (work) => work.process_id === goal.process_id
+          );
+          return isPrimaryProcessType(goalProcess?.process_type ?? goal.process_type);
+        });
+        const assignments = await Promise.all(primaryGoals.map(async (goal) => {
           const goalProcess = meta.work_master.find(
             (work) => work.process_id === goal.process_id
           );
@@ -669,7 +672,7 @@ export default function App() {
             current.year !== selection.year) {
             return current;
           }
-          return { ...current, dates, allTargetsScheduled: true, error: '' };
+          return { ...current, dates, primaryTargetsScheduled: true, error: '' };
         });
     } catch (err) {
       if (quarterPlanRequestRef.current !== scheduleRequestId) return;
@@ -1068,15 +1071,15 @@ export default function App() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-100 bg-gradient-to-r from-teal-50 to-white px-4 py-4 shadow-sm">
                 <div>
                   <p className="text-sm font-bold text-emerald-950">
-                    {quarterPlanSelection.allTargetsScheduled
-                      ? `${quarterPlanSelection.quarter} ${quarterPlanSelection.year} dates and units are complete`
+                    {quarterPlanSelection.primaryTargetsScheduled
+                      ? `${quarterPlanSelection.quarter} ${quarterPlanSelection.year} primary process dates and units are complete`
                       : `Scheduling ${quarterPlanSelection.process.process_name} (${quarterPlanSelection.process.process_id})`}
                   </p>
                   <p className="mt-0.5 text-xs text-emerald-900">
-                    {quarterPlanSelection.allTargetsScheduled
-                      ? 'Continue by creating the monthly plan.'
+                    {quarterPlanSelection.primaryTargetsScheduled
+                      ? 'Continue by creating the monthly plan. Secondary process dates are optional.'
                       : `Choose ${quarterPlanSelection.target} distinct dates in the quarter and select a unit for each.`}
-                    {!quarterPlanSelection.allTargetsScheduled &&
+                    {!quarterPlanSelection.primaryTargetsScheduled &&
                       ` ${quarterPlanSelection.dates.length} / ${quarterPlanSelection.target} complete.`}
                   </p>
                   {quarterPlanSelection.error && (
@@ -1103,7 +1106,7 @@ export default function App() {
                       Retry
                     </button>
                   )}
-                  {quarterPlanSelection.allTargetsScheduled && (
+                  {quarterPlanSelection.primaryTargetsScheduled && (
                     <>
                       <label className="sr-only" htmlFor="quarter-month-to-plan">Month to plan</label>
                       <select
@@ -1143,7 +1146,7 @@ export default function App() {
                     }}
                     className="rounded-full border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
                   >
-                    {quarterPlanSelection.allTargetsScheduled ? 'Done' : 'Exit scheduling'}
+                    {quarterPlanSelection.primaryTargetsScheduled ? 'Done' : 'Exit scheduling'}
                   </button>
                 </div>
               </div>
@@ -1157,7 +1160,7 @@ export default function App() {
                     </p>
                     <p className="mt-1 text-xs text-teal-900">
                       Plan every working day: {plannedWorkDayCount}/{requiredMonthlyPlanDates.length} dates complete.
-                      Sundays and holidays are excluded.
+                      Sundays are optional; holidays remain excluded.
                     </p>
                     {monthlyPlanWorkflow.status === 'confirmed' && (
                       <p className="mt-1 text-xs font-semibold text-emerald-800" role="status">
@@ -1237,13 +1240,15 @@ export default function App() {
               holidays={meta.holidays}
               leaves={myLeaves}
               editableDateRange={monthlyPlanWorkflow?.status === 'confirmed'
-                ? dailyEditableDateRange
+                ? null
                 : !quarterPlanSelection && !monthlyPlanWorkflow
                   ? dailyEditableDateRange
                   : null}
-              readOnly={Boolean(quarterPlanSelection?.allTargetsScheduled)}
+              readOnly={Boolean(quarterPlanSelection?.primaryTargetsScheduled)}
               monthNavigationDisabled={Boolean(monthlyPlanWorkflow)}
-              excludedDates={monthlyPlanWorkflow ? excludedMonthlyPlanDates : []}
+              excludedDates={monthlyPlanWorkflow?.status === 'draft'
+                ? excludedMonthlyPlanDates
+                : []}
               selectableRange={monthlyPlanWorkflow ? {
                 start: `${monthlyPlanWorkflow.year}-${String(monthlyPlanWorkflow.monthIndex + 1).padStart(2, '0')}-01`,
                 end: `${monthlyPlanWorkflow.year}-${String(monthlyPlanWorkflow.monthIndex + 1).padStart(2, '0')}-${String(new Date(monthlyPlanWorkflow.year, monthlyPlanWorkflow.monthIndex + 1, 0).getDate()).padStart(2, '0')}`
@@ -1254,14 +1259,12 @@ export default function App() {
               onSelectDate={async (dateStr, holidayName) => {
                 if (monthlyPlanWorkflow) {
                   if (monthlyPlanWorkflow.loading) return;
-                  if (monthlyPlanWorkflow.status === 'confirmed' &&
-                    (dateStr < dailyEditableDateRange.start || dateStr > dailyEditableDateRange.end)) return;
                 } else if (!quarterPlanSelection &&
                   (dateStr < dailyEditableDateRange.start || dateStr > dailyEditableDateRange.end)) {
                   return;
                 }
                 if (quarterPlanSelection) {
-                  if (quarterPlanSelection.allTargetsScheduled) return;
+                  if (quarterPlanSelection.primaryTargetsScheduled) return;
                   if (quarterPlanSelection.loading) {
                     setQuarterPlanSelection((current) => ({
                       ...current,
@@ -1385,7 +1388,7 @@ export default function App() {
           workMaster={meta.work_master}
           locations={locations}
           user={user}
-          quarterPlanProcess={!quarterPlanSelection?.allTargetsScheduled
+          quarterPlanProcess={!quarterPlanSelection?.primaryTargetsScheduled
             ? quarterPlanSelection?.process
             : null}
           allowEditingPlannedRecord={Boolean(
@@ -1393,6 +1396,7 @@ export default function App() {
           )}
           isMonthlyPlanMode={Boolean(monthlyPlanWorkflow)}
           monthlyPlanLocked={monthlyPlanWorkflow?.status === 'confirmed'}
+          readOnly={monthlyPlanWorkflow?.status === 'confirmed'}
           isImplementationEditable={
             selectedDay.dateStr >= dailyEditableDateRange.start &&
             selectedDay.dateStr <= dailyEditableDateRange.end
@@ -1419,7 +1423,7 @@ export default function App() {
                   Review {MONTHS[monthlyPlanWorkflow.monthIndex]} {monthlyPlanWorkflow.year} plan
                 </h2>
                 <p className="mt-1 text-xs text-slate-600">
-                  {plannedWorkDayCount} working days planned. Sundays and holidays are excluded.
+                  {plannedWorkDayCount} working days planned. Sunday plans are optional; holidays remain excluded.
                 </p>
               </div>
             </div>
