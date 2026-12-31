@@ -2,13 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#f1f5f9" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#14263A" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="IEC Calendar" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/pwa-icon.svg" />
-    <link rel="icon" href="/pwa-icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/iec-icon-192.png" />
+    <link rel="icon" href="/iec-icon-192.png" type="image/png" />
     <title>IEC-Work Calendar</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -16,10 +16,17 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Doto:wght@600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
-    <script src="https://cdn.tailwindcss.com"></script>
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Doto:wght@600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
   </head>
-  <body class="min-h-screen antialiased selection:bg-[#D71921] selection:text-white">
+  <body class="min-h-screen antialiased selection:bg-[#0F766E] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutGrid,
   Target,
@@ -31,15 +31,16 @@ import {
 } from './lib/monthlyPlanDates';
 import { isPrimaryProcessType } from './lib/processRules';
 import LoginScreen from './components/LoginScreen';
-import WidgetsBoard from './components/WidgetsBoard';
-import QuarterGoalGraph from './components/QuarterGoalGraph';
-import QuarterlyPlanning from './components/QuarterlyPlanning';
-import CalendarView from './components/CalendarView';
-import DayEntryModal from './components/DayEntryModal';
-import ConsolidationView from './components/ConsolidationView';
-import LeaveModule from './components/LeaveModule';
-import TeamDashboard from './components/TeamDashboard';
 import { disablePushNotifications, enablePushNotifications } from './services/pushNotifications';
+
+const WidgetsBoard = lazy(() => import('./components/WidgetsBoard'));
+const QuarterGoalGraph = lazy(() => import('./components/QuarterGoalGraph'));
+const QuarterlyPlanning = lazy(() => import('./components/QuarterlyPlanning'));
+const DayEntryModal = lazy(() => import('./components/DayEntryModal'));
+const CalendarView = lazy(() => import('./components/CalendarView'));
+const ConsolidationView = lazy(() => import('./components/ConsolidationView'));
+const LeaveModule = lazy(() => import('./components/LeaveModule'));
+const TeamDashboard = lazy(() => import('./components/TeamDashboard'));
 
 const SESSION_KEY = 'iec_wc_session_v1';
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
@@ -62,17 +63,6 @@ function getDailyEditableDateRange() {
   return { start: toLocalDateKey(weekStart), end: toLocalDateKey(today) };
 }
 
-function getPlanUnitLabel(log) {
-  const match = String(log.plan_details || '').match(/^Unit: (.+?) — ([^\r\n]*)/);
-  if (match) return `${match[1]}: ${match[2]}`;
-  const value = log.plan_school_name || log.plan_gp || log.plan_cluster || log.plan_block;
-  if (!value) return '';
-  const level = log.plan_school_name ? 'School'
-    : log.plan_gp ? 'Gram Panchayat'
-      : log.plan_cluster ? 'Cluster' : 'Block';
-  return `${level}: ${value}`;
-}
-
 export default function App() {
   const [meta, setMeta] = useState({ team_members: [], work_master: [], holidays: [] });
   const [locations, setLocations] = useState([]);
@@ -83,6 +73,7 @@ export default function App() {
   const [planningYear, setPlanningYear] = useState(DEFAULT_PLAN_YEAR);
   const [monthIndex, setMonthIndex] = useState(0);
   const [selectedDay, setSelectedDay] = useState(null);
+  const [readOnlyDateView, setReadOnlyDateView] = useState(false);
   const [activeTab, setActiveTab] = useState('widgets');
   const [graphRefreshKey, setGraphRefreshKey] = useState(0);
   const [quarterPlanSaving, setQuarterPlanSaving] = useState(false);
@@ -282,14 +273,44 @@ export default function App() {
     }
   };
 
-  const openCalendarDate = async (dateStr, holidayName) => {
+  const openDailyWorkDate = async (dateStr, holidayName) => {
     if (dateStr < dailyEditableDateRange.start || dateStr > dailyEditableDateRange.end) return;
     const [dateYear, dateMonth] = dateStr.split('-').map(Number);
     if (!await ensureQuarterPlanReady(dateYear, dateMonth - 1)) return;
+    setReadOnlyDateView(false);
     setYear(dateYear);
     setMonthIndex(dateMonth - 1);
     setActiveTab('calendar');
     setSelectedDay({ dateStr, holidayName });
+  };
+
+  const openCalendarDate = async (dateStr, holidayName) => {
+    const [dateYear, dateMonth] = dateStr.split('-').map(Number);
+    try {
+      const monthLogs = await fetchMonthlyLogs(user.email, dateYear, dateMonth - 1);
+      setLogs(monthLogs);
+      const hasPlan = monthLogs.some((log) =>
+        log.log_date === dateStr && log.plan_process_id
+      );
+      if (!hasPlan) {
+        await openDailyWorkDate(dateStr, holidayName);
+        return;
+      }
+
+      setMonthlyPlanWorkflow(null);
+      setQuarterPlanSelection(null);
+      setReadOnlyDateView(true);
+      setMonthlyPlanResumeError('');
+      setYear(dateYear);
+      setMonthIndex(dateMonth - 1);
+      setActiveTab('calendar');
+      setSelectedDay({ dateStr, holidayName });
+    } catch (error) {
+      setMonthlyPlanResumeError(error.message || 'Unable to load the plan for this date.');
+      setYear(dateYear);
+      setMonthIndex(dateMonth - 1);
+      setActiveTab('calendar');
+    }
   };
 
   const startQuarterProcessPlan = async (process, target, quarter, planYear) => {
@@ -359,6 +380,7 @@ export default function App() {
     quarterPlanRequestRef.current += 1;
     setQuarterPlanSelection(null);
     setSelectedDay(null);
+    setReadOnlyDateView(false);
     setPlanningYear(planYear);
     setYear(planYear);
     setMonthIndex(planMonthIndex);
@@ -426,37 +448,6 @@ export default function App() {
     );
     setLogs(monthLogs);
     return monthLogs;
-  };
-
-  const handleSaveMonthlyDraft = async () => {
-    if (!monthlyPlanWorkflow || !user) return;
-    setMonthlyPlanWorkflow((current) => current && ({ ...current, loading: true, error: '' }));
-    try {
-      await saveMonthlyPlanStatus(
-        user,
-        monthlyPlanWorkflow.year,
-        monthlyPlanWorkflow.monthIndex,
-        'draft'
-      );
-      cacheMonthlyPlanStatus(
-        monthlyPlanWorkflow.year,
-        monthlyPlanWorkflow.monthIndex,
-        { status: 'draft' }
-      );
-      await refreshMonthlyPlanLogs();
-      setMonthlyPlanWorkflow((current) => current && ({
-        ...current,
-        status: 'draft',
-        loading: false,
-        error: ''
-      }));
-    } catch (err) {
-      setMonthlyPlanWorkflow((current) => current && ({
-        ...current,
-        loading: false,
-        error: err.message || 'Unable to save the monthly plan draft.'
-      }));
-    }
   };
 
   const handlePreviewMonthlyPlan = async () => {
@@ -713,24 +704,34 @@ export default function App() {
     setOpeningMonthlyPlan(true);
     setMonthlyPlanResumeError('');
     try {
-      const draft = monthlyPlanWorkflow
-        ? null
-        : await fetchLatestMonthlyPlanDraft(user.email);
-      const targetYear = monthlyPlanWorkflow?.year ?? draft?.year ?? planningYear;
-      const targetMonth = monthlyPlanWorkflow?.monthIndex ?? (draft ? draft.month - 1 : monthIndex);
-      if (!await ensureQuarterPlanReady(targetYear, targetMonth)) return;
-
       if (monthlyPlanWorkflow) {
+        setPlanningGateNotice('');
+        setReadOnlyDateView(false);
         setActiveTab('calendar');
         return;
       }
+
+      const draft = await fetchLatestMonthlyPlanDraft(user.email);
+      const targetYear = draft?.year ?? planningYear;
+      const targetMonth = draft ? draft.month - 1 : monthIndex;
+
+      const savedStatus = draft ||
+        await getCachedMonthlyPlanStatus(targetYear, targetMonth);
+      if (savedStatus) {
+        setPlanningGateNotice('');
+        await startMonthlyPlanning(targetYear, targetMonth, true);
+        return;
+      }
+
+      if (!await ensureQuarterPlanReady(targetYear, targetMonth)) return;
+
       if (draft) {
         await startMonthlyPlanning(draft.year, draft.month - 1, true);
       } else {
         activateTab('calendar');
       }
     } catch (err) {
-      setMonthlyPlanResumeError(err.message || 'Unable to check for a saved monthly draft.');
+      setMonthlyPlanResumeError(err.message || 'Unable to open the monthly plan.');
       activateTab('calendar');
     } finally {
       setOpeningMonthlyPlan(false);
@@ -853,6 +854,25 @@ export default function App() {
   ).length;
   const monthlyPlanComplete = requiredMonthlyPlanDates.length > 0 &&
     plannedWorkDayCount === requiredMonthlyPlanDates.length;
+  const monthlyPlanProcessRows = monthlyPlanWorkflow
+    ? logs.reduce((rows, log) => {
+      const monthPrefix = `${monthlyPlanWorkflow.year}-${String(monthlyPlanWorkflow.monthIndex + 1).padStart(2, '0')}-`;
+      if (!log.plan_process_id || !log.log_date.startsWith(monthPrefix)) return rows;
+      const processKey = log.plan_process_id || log.plan_process_name;
+      let row = rows.find((item) => item.key === processKey);
+      if (!row) {
+        row = {
+          key: processKey,
+          name: log.plan_process_name || log.plan_process_id,
+          dates: []
+        };
+        rows.push(row);
+      }
+      if (!row.dates.includes(log.log_date)) row.dates.push(log.log_date);
+      return rows;
+    }, []).map((row) => ({ ...row, dates: row.dates.sort() }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
 
   return (
     <div className="min-h-screen pb-[calc(92px+env(safe-area-inset-bottom))] md:pb-10">
@@ -861,7 +881,7 @@ export default function App() {
           {/* Brand */}
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/pwa-icon.svg"
+              src="/iec-icon-192.png"
               alt=""
               className="h-10 w-10 shrink-0 rounded-[15px] border border-slate-200 object-cover"
             />
@@ -963,6 +983,13 @@ export default function App() {
             </button>
           </div>
         )}
+        <Suspense
+          fallback={(
+            <div className="app-panel flex min-h-64 items-center justify-center p-8 text-sm font-medium text-slate-500" role="status">
+              Loading workspace…
+            </div>
+          )}
+        >
         {activeTab === 'quarterly' && (
           <div className="mb-5 flex justify-start">
             <div
@@ -1010,6 +1037,9 @@ export default function App() {
             onOpenDate={async (dateStr) => {
               const hol = meta.holidays.find((h) => h.holiday_date === dateStr)?.holiday_name;
               await openCalendarDate(dateStr, hol);
+            }}
+            onLogDailyWork={async (dateStr) => {
+              await openDailyWorkDate(dateStr);
             }}
           />
         )}
@@ -1130,7 +1160,8 @@ export default function App() {
                         type="button"
                         onClick={() => startMonthlyPlanning(
                           quarterPlanSelection.year,
-                          quarterPlanSelection.monthlyPlanMonth
+                          quarterPlanSelection.monthlyPlanMonth,
+                          true
                         )}
                         className="rounded-xl bg-teal-800 px-3 py-2 text-xs font-bold text-white transition hover:bg-teal-900"
                       >
@@ -1175,24 +1206,14 @@ export default function App() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {monthlyPlanWorkflow.status === 'draft' ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleSaveMonthlyDraft}
-                          disabled={monthlyPlanWorkflow.loading}
-                          className="min-h-9 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-bold text-teal-900 transition hover:bg-teal-50 disabled:opacity-50"
-                        >
-                          Save draft
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handlePreviewMonthlyPlan}
-                          disabled={monthlyPlanWorkflow.loading || !monthlyPlanComplete}
-                          className="min-h-9 rounded-xl bg-teal-800 px-3 py-2 text-xs font-bold text-white transition hover:bg-teal-900 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          Preview & confirm
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={handlePreviewMonthlyPlan}
+                        disabled={monthlyPlanWorkflow.loading || !monthlyPlanComplete}
+                        className="min-h-9 rounded-xl bg-teal-800 px-3 py-2 text-xs font-bold text-white transition hover:bg-teal-900 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Preview & confirm
+                      </button>
                     ) : user.role === 'admin' ? (
                       <button
                         type="button"
@@ -1245,6 +1266,7 @@ export default function App() {
                   ? dailyEditableDateRange
                   : null}
               readOnly={Boolean(quarterPlanSelection?.primaryTargetsScheduled)}
+              reviewPlannedDates={!monthlyPlanWorkflow && !quarterPlanSelection}
               monthNavigationDisabled={Boolean(monthlyPlanWorkflow)}
               excludedDates={monthlyPlanWorkflow?.status === 'draft'
                 ? excludedMonthlyPlanDates
@@ -1257,10 +1279,15 @@ export default function App() {
                 end: `${quarterPlanSelection.year}-${QUARTER_RANGES[quarterPlanSelection.quarter].end}`
               } : null}
               onSelectDate={async (dateStr, holidayName) => {
+                const hasSavedPlan = logs.some((log) =>
+                  log.log_date === dateStr && log.plan_process_id
+                );
                 if (monthlyPlanWorkflow) {
                   if (monthlyPlanWorkflow.loading) return;
+                  setReadOnlyDateView(false);
                 } else if (!quarterPlanSelection &&
-                  (dateStr < dailyEditableDateRange.start || dateStr > dailyEditableDateRange.end)) {
+                  (dateStr < dailyEditableDateRange.start || dateStr > dailyEditableDateRange.end) &&
+                  !hasSavedPlan) {
                   return;
                 }
                 if (quarterPlanSelection) {
@@ -1288,21 +1315,27 @@ export default function App() {
                   }
                   setQuarterPlanSelection((current) => ({ ...current, error: '' }));
                 }
-                if (!quarterPlanSelection) {
+                if (!quarterPlanSelection && !monthlyPlanWorkflow) {
                   const [dateYear, dateMonth] = dateStr.split('-').map(Number);
                   if (!await ensureQuarterPlanReady(dateYear, dateMonth - 1)) return;
                 }
                 if (!monthlyPlanWorkflow && !quarterPlanSelection) {
                   try {
-                    const status = await getCachedMonthlyPlanStatus(year, monthIndex);
+                    const [dateYear, dateMonth] = dateStr.split('-').map(Number);
+                    const status = await getCachedMonthlyPlanStatus(dateYear, dateMonth - 1);
                     if (status) {
                       setMonthlyPlanWorkflow({
-                        year,
-                        monthIndex,
+                        year: dateYear,
+                        monthIndex: dateMonth - 1,
                         status: status.status,
                         loading: false,
                         error: ''
                       });
+                      setReadOnlyDateView(false);
+                    } else {
+                      setReadOnlyDateView(hasSavedPlan &&
+                        (dateStr < dailyEditableDateRange.start ||
+                          dateStr > dailyEditableDateRange.end));
                     }
                   } catch (err) {
                     setMonthlyPlanResumeError(
@@ -1311,6 +1344,11 @@ export default function App() {
                     return;
                   }
                 }
+                if (monthlyPlanWorkflow || quarterPlanSelection) {
+                  setReadOnlyDateView(false);
+                }
+                setYear(Number(dateStr.slice(0, 4)));
+                setMonthIndex(Number(dateStr.slice(5, 7)) - 1);
                 setSelectedDay({ dateStr, holidayName });
               }}
             />
@@ -1346,6 +1384,7 @@ export default function App() {
             locations={locations}
           />
         )}
+        </Suspense>
       </main>
 
       <nav
@@ -1381,6 +1420,13 @@ export default function App() {
 
       {/* DAILY ENTRY MODAL */}
       {selectedDay && (
+        <Suspense
+          fallback={(
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4 text-sm font-medium text-slate-700" role="status">
+              Opening daily entry…
+            </div>
+          )}
+        >
         <DayEntryModal
           dateStr={selectedDay.dateStr}
           holidayName={selectedDay.holidayName}
@@ -1396,14 +1442,18 @@ export default function App() {
           )}
           isMonthlyPlanMode={Boolean(monthlyPlanWorkflow)}
           monthlyPlanLocked={monthlyPlanWorkflow?.status === 'confirmed'}
-          readOnly={monthlyPlanWorkflow?.status === 'confirmed'}
+          readOnly={readOnlyDateView}
           isImplementationEditable={
             selectedDay.dateStr >= dailyEditableDateRange.start &&
             selectedDay.dateStr <= dailyEditableDateRange.end
           }
-          onClose={() => setSelectedDay(null)}
+          onClose={() => {
+            setSelectedDay(null);
+            setReadOnlyDateView(false);
+          }}
           onSaved={handleDailyPlanSaved}
         />
+        </Suspense>
       )}
 
       {showMonthlyPlanReview && monthlyPlanWorkflow && (
@@ -1427,30 +1477,36 @@ export default function App() {
                 </p>
               </div>
             </div>
-            <div className="mt-4 space-y-2">
-              {requiredMonthlyPlanDates.map((date) => {
-                const dayLogs = logs.filter((log) =>
-                  log.log_date === date && log.plan_process_id
-                );
-                return (
-                  <div key={date} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-800">{date}</span>
-                      <span className="text-[10px] font-semibold text-teal-800">
-                        {dayLogs.length} planned {dayLogs.length === 1 ? 'entry' : 'entries'}
-                      </span>
-                    </div>
-                    <div className="mt-1 space-y-1">
-                      {dayLogs.map((log) => (
-                        <p key={`${date}-${log.slot}`} className="text-xs text-slate-700">
-                          {log.plan_process_name || log.plan_process_id}
-                          {getPlanUnitLabel(log) ? ` · ${getPlanUnitLabel(log)}` : ''}
-                        </p>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[30rem] border-collapse text-left">
+                <thead className="bg-slate-50">
+                  <tr>
+                    <th scope="col" className="px-3 py-2.5 text-xs font-bold text-slate-700">Process</th>
+                    <th scope="col" className="px-3 py-2.5 text-xs font-bold text-slate-700">Selected date(s)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {monthlyPlanProcessRows.map((row) => (
+                    <tr key={row.key} className="align-top">
+                      <th scope="row" className="px-3 py-3 text-xs font-semibold text-slate-800">
+                        {row.name}
+                      </th>
+                      <td className="px-3 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {row.dates.map((date) => (
+                            <span
+                              key={date}
+                              className="rounded-lg border border-teal-100 bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-900"
+                            >
+                              {date}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <p className="max-w-sm text-[11px] text-slate-600">

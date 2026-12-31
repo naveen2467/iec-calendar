@@ -83,6 +83,7 @@ export default function CalendarView({
   editableDateRange = null,
   excludedDates = [],
   readOnly = false,
+  reviewPlannedDates = false,
   monthNavigationDisabled = false,
   onSelectDate
 }) {
@@ -213,9 +214,7 @@ export default function CalendarView({
 
         <div className="grid grid-cols-7">
           {cells.map((day, idx) => {
-            const cellBorder = (idx + 1) % 7 === 0
-              ? 'border-b border-slate-100'
-              : 'border-r border-b border-slate-100';
+            const cellBorder = 'border-r border-b border-slate-200';
             if (!day) {
               return (
                 <div
@@ -234,8 +233,18 @@ export default function CalendarView({
             const outsideEditableRange = editableDateRange &&
               (dateStr < editableDateRange.start || dateStr > editableDateRange.end);
             const isExcludedDate = excludedDateSet.has(dateStr);
+            const hasSavedPlan = dayLogs.some((log) => log.plan_process_id);
+            const isDateDisabled = Boolean(
+              readOnly ||
+              outsideSelectableRange ||
+              (outsideEditableRange && !(reviewPlannedDates && hasSavedPlan)) ||
+              isExcludedDate
+            );
             const isToday = dateStr === todayDate;
             const isSunday = idx % 7 === 0;
+            const weekBackground = Math.floor(idx / 7) % 2 === 0
+              ? 'bg-white hover:bg-teal-50/45'
+              : 'bg-[#F7FAFC] hover:bg-teal-50/45';
             const dayNumberColor = isToday
               ? 'bg-[#14263A] text-white'
               : outsideSelectableRange || outsideEditableRange
@@ -256,13 +265,13 @@ export default function CalendarView({
               <button
                 key={dateStr}
                 type="button"
-                disabled={Boolean(readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate)}
+                disabled={isDateDisabled}
                 onClick={() => onSelectDate(dateStr, holiday)}
                 title={tooltipLines.join('\n')}
                 className={`min-h-[78px] ${cellBorder} flex flex-col gap-1 p-1.5 text-left transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:min-h-[108px] sm:p-2 ${
-                  isSunday ? 'bg-[#F0F7F5] hover:bg-[#E5F2EF]' : 'bg-white hover:bg-teal-50/45'
+                  isSunday ? 'bg-[#EAF5F3] hover:bg-[#DDEFEA]' : weekBackground
                 } ${
-                  readOnly || outsideSelectableRange || outsideEditableRange || isExcludedDate
+                  isDateDisabled
                     ? 'cursor-not-allowed bg-slate-50/60 opacity-60'
                     : ''
                 }`}
@@ -290,7 +299,7 @@ export default function CalendarView({
                 {dayLogs.filter((log) => log.plan_process_id).map((log) => (
                   <div
                     key={`plan-${Number(log.slot)}`}
-                    className={`w-full truncate rounded-md px-1 py-0.5 text-[9px] font-medium leading-tight sm:text-[10px] ${
+                    className={`w-full whitespace-normal break-words rounded-md px-1 py-0.5 text-[8px] font-medium leading-tight sm:text-[10px] ${
                       getPlanEventColor(log)
                     }`}
                     title={[
@@ -300,16 +309,18 @@ export default function CalendarView({
                         : ''
                     ].filter(Boolean).join('\n')}
                   >
-                    P{Number(log.slot)}: {log.plan_process_name || 'Planned'}
+                    <span className="font-bold">P{Number(log.slot)}:</span>{' '}
+                    {log.plan_process_name || 'Planned'}
                   </div>
                 ))}
                 {dayLogs.filter((log) => log.actual_process_id).map((log) => (
                   <div
                     key={`actual-${Number(log.slot)}`}
-                    className="w-full truncate rounded-md border border-teal-200 bg-teal-700 px-1 py-0.5 text-[9px] font-medium leading-tight text-white sm:text-[10px]"
+                    className="w-full whitespace-normal break-words rounded-md border border-teal-200 bg-teal-700 px-1 py-0.5 text-[8px] font-medium leading-tight text-white sm:text-[10px]"
                     title={`Implementation ${Number(log.slot)}: ${log.actual_process_name || 'Implemented'}`}
                   >
-                    A{Number(log.slot)}: {log.actual_process_name || 'Implemented'}
+                    <span className="font-bold">A{Number(log.slot)}:</span>{' '}
+                    {log.actual_process_name || 'Implemented'}
                   </div>
                 ))}
               </button>

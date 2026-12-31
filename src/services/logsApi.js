@@ -102,6 +102,23 @@ export async function saveDailyLog(payload) {
   return data;
 }
 
+export async function saveDailyLogs(payloads) {
+  if (!payloads.length) return [];
+  const { data, error } = await supabase
+    .from('daily_logs')
+    .upsert(
+      payloads.map((payload) => ({
+        ...payload,
+        updated_at: new Date().toISOString()
+      })),
+      { onConflict: 'user_email,log_date,slot' }
+    )
+    .select();
+
+  if (error) throw error;
+  return data;
+}
+
 export async function fetchProcessPlanDates(userEmail, processId, startDate, endDate, requiresUnit = true) {
   const { data, error } = await supabase
     .from('daily_logs')

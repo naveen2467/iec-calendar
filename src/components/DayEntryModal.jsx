@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { X, Plus, Trash2, Save, Info, Calendar as CalIcon } from 'lucide-react';
-import { saveDailyLog, deleteDailyLog } from '../services/logsApi';
+import { saveDailyLog, saveDailyLogs, deleteDailyLog } from '../services/logsApi';
 import { fetchMonthlyPlanStatus } from '../services/monthlyPlanApi';
 import { isPrimaryProcessType } from '../lib/processRules';
 
@@ -77,6 +77,25 @@ function parseWorkPlanDetails(details) {
   const markerIndex = text.indexOf(marker);
   if (markerIndex >= 0) return text.slice(markerIndex + marker.length);
   return text.startsWith('Unit: ') ? '' : text;
+}
+
+function getPlanSummaryDetails(log) {
+  const unit = parsePlanUnit(log?.plan_details);
+  const level = unit.level ||
+    (log?.plan_school_name ? 'School'
+      : log?.plan_gp ? 'Gram Panchayat'
+        : log?.plan_cluster ? 'Cluster'
+          : log?.plan_block ? 'Block' : '');
+  const value = unit.value ||
+    log?.plan_school_name ||
+    log?.plan_gp ||
+    log?.plan_cluster ||
+    log?.plan_block ||
+    '';
+  return {
+    unitLabel: level && value ? `${level}: ${value}` : '',
+    details: parseWorkPlanDetails(log?.plan_details)
+  };
 }
 
 function getActualDetailsFromPlan(details) {
@@ -465,48 +484,78 @@ export default function DayEntryModal({
     activeSlotExisting?.plan_block ||
     '';
   const readOnlyPlanDetails = parseWorkPlanDetails(activeSlotExisting?.plan_details);
+  const readOnlyActualUnit = parsePlanUnit(activeSlotExisting?.actual_details);
+  const readOnlyActualUnitLevel = readOnlyActualUnit.level ||
+    (activeSlotExisting?.actual_school_name ? 'School'
+      : activeSlotExisting?.actual_gp ? 'Gram Panchayat'
+        : activeSlotExisting?.actual_cluster ? 'Cluster'
+          : activeSlotExisting?.actual_block ? 'Block' : '');
+  const readOnlyActualUnitValue = readOnlyActualUnit.value ||
+    activeSlotExisting?.actual_school_name ||
+    activeSlotExisting?.actual_gp ||
+    activeSlotExisting?.actual_cluster ||
+    activeSlotExisting?.actual_block ||
+    '';
+  const readOnlyActualDetails = parseWorkPlanDetails(activeSlotExisting?.actual_details);
   const planProcessId = isQuarterPlanSlot
     ? quarterPlanProcess.process_id
     : currentForm.plan_process_id;
   const planWorkForMapping = mode === 'plan'
     ? findWork(planProcessId) || (isQuarterPlanSlot ? quarterPlanProcess : null)
     : null;
-  const isPrimaryPlanProcess = isPrimaryProcessType(planWorkForMapping?.process_type);
+  const actualWorkForMapping = mode === 'actual'
+    ? findWork(currentForm.actual_process_id)
+    : null;
+  const unitWorkForMapping = mode === 'plan' ? planWorkForMapping : actualWorkForMapping;
+  const isPrimaryUnitProcess = isPrimaryProcessType(unitWorkForMapping?.process_type);
   const reachUnitLevels = useMemo(
-    () => isPrimaryPlanProcess
+    () => isPrimaryUnitProcess
       ? getReachUnitLevels(
-        planWorkForMapping?.reach_unit,
-        planWorkForMapping?.process_id,
-        planWorkForMapping?.process_name
+        unitWorkForMapping?.reach_unit,
+        unitWorkForMapping?.process_id,
+        unitWorkForMapping?.process_name
       )
       : [],
-    [isPrimaryPlanProcess, planWorkForMapping]
+    [isPrimaryUnitProcess, unitWorkForMapping]
   );
   const isMappedPlanSlot = Boolean(
     mode === 'plan' &&
-    isPrimaryPlanProcess &&
+    isPrimaryUnitProcess &&
     planWorkForMapping &&
     (isQuarterPlanSlot || isMonthlyPlanMode || reachUnitLevels.length > 0)
   );
-  const isSecondaryPlanProcess = Boolean(mode === 'plan' && planWorkForMapping && !isPrimaryPlanProcess);
+  const isMappedActualSlot = Boolean(
+    mode === 'actual' && isPrimaryUnitProcess && actualWorkForMapping
+  );
+  const isMappedUnitSlot = isMappedPlanSlot || isMappedActualSlot;
+  const isSecondaryPlanProcess = Boolean(mode === 'plan' && planWorkForMapping && !isPrimaryUnitProcess);
   const isRequiredPlanUnit = isMappedPlanSlot &&
     (Boolean(quarterPlanProcess) || isMonthlyPlanMode || activeSlot === 1);
-  const savedPlanUnit = parsePlanUnit(currentForm.plan_details);
+  const unitPrefix = mode === 'actual' ? 'actual' : 'plan';
+  const unitDetails = currentForm[`${unitPrefix}_details`];
+  const unitClusterValue = currentForm[`${unitPrefix}_cluster`];
+  const savedUnit = parsePlanUnit(unitDetails);
   const legacyUnitValues = {
-    School: currentForm.plan_school_name,
-    'Gram Panchayat': currentForm.plan_gp,
-    Cluster: currentForm.plan_cluster,
-    Block: currentForm.plan_block
+    School: currentForm[`${unitPrefix}_school_name`],
+    'Gram Panchayat': currentForm[`${unitPrefix}_gp`],
+    Cluster: currentForm[`${unitPrefix}_cluster`],
+    Block: currentForm[`${unitPrefix}_block`],
+    District: mode === 'actual' ? currentForm.district_filter : '',
+    State: mode === 'actual' ? user.state : ''
   };
-  const legacyUnitLevel = ['School', 'Gram Panchayat', 'Cluster', 'Block'].find(
+  const legacyUnitLevel = (mode === 'actual'
+    ? ['School', 'Gram Panchayat', 'Cluster', 'Block', 'District', 'State']
+    : ['School', 'Gram Panchayat', 'Cluster', 'Block']).find(
     (level) => reachUnitLevels.includes(level) && legacyUnitValues[level]
   );
-  const selectedUnitLevel = reachUnitLevels.includes(savedPlanUnit.level)
-    ? savedPlanUnit.level
+  const selectedUnitLevel = reachUnitLevels.includes(savedUnit.level)
+    ? savedUnit.level
     : legacyUnitLevel || reachUnitLevels[0] || '';
-  const selectedUnitValue = savedPlanUnit.value || legacyUnitValues[selectedUnitLevel] || '';
-  const hasPlanUnitSelection = Boolean(
-    selectedUnitValue.trim() || currentForm.plan_cluster.trim()
+  const selectedUnitValue = savedUnit.value ||
+    legacyUnitValues[selectedUnitLevel] ||
+    (['Teacher', 'Zone'].includes(selectedUnitLevel) ? savedUnit.value : '');
+  const hasUnitSelection = Boolean(
+    selectedUnitValue.trim() || unitClusterValue.trim()
   );
   const needsUnitCluster = ['school', 'gram panchayat'].includes(selectedUnitLevel.toLowerCase());
   const isDistrictRestricted = user.role === 'DC' && Boolean(user.district);
@@ -524,10 +573,10 @@ export default function DayEntryModal({
   const selectedUnitLocations = useMemo(
     () => {
       if (!needsUnitCluster) return unitLocations;
-      if (!currentForm.plan_cluster) return [];
-      return unitLocations.filter((location) => location.cluster === currentForm.plan_cluster);
+      if (!unitClusterValue) return [];
+      return unitLocations.filter((location) => location.cluster === unitClusterValue);
     },
-    [currentForm.plan_cluster, needsUnitCluster, unitLocations]
+    [needsUnitCluster, unitClusterValue, unitLocations]
   );
   const unitOptions = (() => {
     switch (selectedUnitLevel.toLowerCase()) {
@@ -547,30 +596,143 @@ export default function DayEntryModal({
         return [];
     }
   })();
-  const selectedPlanLocation = isMappedPlanSlot
+  const selectedUnitLocation = isMappedUnitSlot
     ? findLocationForPlan(unitLocations, {
+      district: selectedUnitLevel === 'District'
+        ? selectedUnitValue.trim()
+        : currentForm.district_filter,
       plan_details: formatPlanUnit(
         selectedUnitLevel,
         selectedUnitValue.trim(),
-        parseWorkPlanDetails(currentForm.plan_details)
+        parseWorkPlanDetails(unitDetails)
       ),
-      plan_cluster: needsUnitCluster ? currentForm.plan_cluster : ''
+      plan_block: currentForm[`${unitPrefix}_block`],
+      plan_cluster: unitClusterValue,
+      plan_gp: currentForm[`${unitPrefix}_gp`],
+      plan_school_name: currentForm[`${unitPrefix}_school_name`],
+      plan_udise: currentForm[`${unitPrefix}_udise`]
     })
     : null;
 
-  const copyPlanToActual = () => {
-    const hierarchy = getPlanLocationHierarchy(locations, currentForm);
-    setCurrentForm((prev) => ({
-      ...prev,
-      district_filter: hierarchy.district || prev.district_filter,
-      actual_process_id: prev.plan_process_id,
+  const copyPlanToActualForm = (form) => {
+    const hierarchy = getPlanLocationHierarchy(locations, form);
+    return {
+      ...form,
+      district_filter: hierarchy.district || form.district_filter,
+      actual_process_id: form.plan_process_id,
       actual_block: hierarchy.block,
       actual_cluster: hierarchy.cluster,
       actual_gp: hierarchy.gramPanchayat,
       actual_school_name: hierarchy.school,
       actual_udise: hierarchy.udise,
-      actual_details: getActualDetailsFromPlan(prev.plan_details)
-    }));
+      actual_details: getActualDetailsFromPlan(form.plan_details)
+    };
+  };
+
+  const copyPlanToActual = () => {
+    setCurrentForm((form) => copyPlanToActualForm(form));
+  };
+
+  const copyBothPlansToActual = () => {
+    setSlot1Form((form) => copyPlanToActualForm(form));
+    setSlot2Form((form) => copyPlanToActualForm(form));
+    setHasSlot2(true);
+    setActiveSlot(1);
+  };
+
+  const handleSaveBothImplementations = async () => {
+    setError('');
+    setSaving(true);
+    try {
+      if (!isImplementationEditable) {
+        setError('Implementation can only be saved or changed within the 7-day edit window.');
+        return;
+      }
+
+      const slots = [
+        { slot: 1, form: slot1Form },
+        { slot: 2, form: slot2Form }
+      ];
+      const payloads = [];
+      for (const { slot, form } of slots) {
+        const actualWork = findWork(form.actual_process_id);
+        if (!actualWork) {
+          setError(`Select an implementation process for slot ${slot}.`);
+          return;
+        }
+
+        const isPrimary = isPrimaryProcessType(actualWork.process_type);
+        const unitLevels = isPrimary
+          ? getReachUnitLevels(actualWork.reach_unit, actualWork.process_id, actualWork.process_name)
+          : [];
+        const savedUnit = parsePlanUnit(form.actual_details);
+        const legacyUnitValues = {
+          School: form.actual_school_name,
+          'Gram Panchayat': form.actual_gp,
+          Cluster: form.actual_cluster,
+          Block: form.actual_block,
+          District: form.district_filter,
+          State: user.state
+        };
+        const selectedLevel = unitLevels.includes(savedUnit.level)
+          ? savedUnit.level
+          : ['School', 'Gram Panchayat', 'Cluster', 'Block', 'District', 'State']
+            .find((level) => unitLevels.includes(level) && legacyUnitValues[level]) ||
+            unitLevels[0];
+        const selectedValue = savedUnit.value || legacyUnitValues[selectedLevel] || '';
+        const needsCluster = ['School', 'Gram Panchayat'].includes(selectedLevel);
+        if (isPrimary && !unitLevels.length) {
+          setError(`No reach unit is configured for ${actualWork.process_name}.`);
+          return;
+        }
+        if (isPrimary && (!selectedLevel || !selectedValue.trim())) {
+          setError(`Select an implementation reach unit for ${actualWork.process_name}.`);
+          return;
+        }
+        if (needsCluster && !form.actual_cluster.trim()) {
+          setError(`Select a cluster for ${actualWork.process_name} before choosing its unit.`);
+          return;
+        }
+
+        const planWork = findWork(form.plan_process_id);
+        payloads.push({
+          user_email: user.email.toLowerCase(),
+          user_name: user.name,
+          state: user.state,
+          district: form.district_filter || user.district || null,
+          log_date: dateStr,
+          slot,
+          plan_process_id: planWork?.process_id || null,
+          plan_process_name: planWork?.process_name || null,
+          plan_process_type: planWork?.process_type || null,
+          plan_block: form.plan_block || null,
+          plan_cluster: form.plan_cluster || null,
+          plan_gp: form.plan_gp || null,
+          plan_school_name: form.plan_school_name || null,
+          plan_udise: form.plan_udise || null,
+          plan_details: form.plan_details || null,
+          actual_process_id: actualWork.process_id,
+          actual_process_name: actualWork.process_name,
+          actual_process_type: actualWork.process_type || null,
+          actual_points: Number(actualWork.points || 0),
+          actual_block: form.actual_block || null,
+          actual_cluster: form.actual_cluster || null,
+          actual_gp: form.actual_gp || null,
+          actual_school_name: form.actual_school_name || null,
+          actual_udise: form.actual_udise || null,
+          actual_details: form.actual_details || null,
+          remarks: form.remarks || null
+        });
+      }
+
+      const savedLogs = await saveDailyLogs(payloads);
+      for (const savedLog of savedLogs) await onSaved(savedLog);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Unable to save both implementations.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -609,7 +771,7 @@ export default function DayEntryModal({
         activeSlotExisting?.plan_school_name ||
         ['School', 'Gram Panchayat'].includes(plannedUnit.level)
       );
-      if (isPlanningLocked && plannedForGpOrSchool &&
+      if (isPlanningLocked && !isMappedActualSlot && plannedForGpOrSchool &&
         !currentForm.actual_gp.trim() && !currentForm.actual_school_name.trim()) {
         setError('Select the actual GP or school to record implementation reach.');
         return;
@@ -624,7 +786,7 @@ export default function DayEntryModal({
         }
       }
 
-      if (isMappedPlanSlot && (isRequiredPlanUnit || hasPlanUnitSelection)) {
+      if (isMappedPlanSlot && (isRequiredPlanUnit || hasUnitSelection)) {
         if (!reachUnitLevels.length) {
           setError('No reach unit is configured for this process.');
           return;
@@ -635,7 +797,21 @@ export default function DayEntryModal({
           return;
         }
 
-        if (needsUnitCluster && !currentForm.plan_cluster.trim()) {
+        if (needsUnitCluster && !unitClusterValue.trim()) {
+          setError('Select a cluster before choosing a school or Gram Panchayat.');
+          return;
+        }
+      }
+      if (isMappedActualSlot) {
+        if (!reachUnitLevels.length) {
+          setError('No reach unit is configured for this implementation process.');
+          return;
+        }
+        if (!selectedUnitLevel || !selectedUnitValue.trim()) {
+          setError('Select an implementation reach unit before saving.');
+          return;
+        }
+        if (needsUnitCluster && !unitClusterValue.trim()) {
           setError('Select a cluster before choosing a school or Gram Panchayat.');
           return;
         }
@@ -651,7 +827,9 @@ export default function DayEntryModal({
         user_email: user.email.toLowerCase(),
         user_name: user.name,
         state: user.state,
-        district: selectedPlanLocation?.district || currentForm.district_filter || user.district || null,
+        district: selectedUnitLocation?.district ||
+          (selectedUnitLevel === 'District' ? selectedUnitValue.trim() : '') ||
+          currentForm.district_filter || user.district || null,
         log_date: dateStr,
         slot: activeSlot,
 
@@ -664,7 +842,7 @@ export default function DayEntryModal({
             ? selectedUnitLevel === 'Block'
               ? selectedUnitValue.trim()
               : ['Cluster', 'Gram Panchayat', 'School'].includes(selectedUnitLevel)
-                ? selectedPlanLocation?.block || null
+                ? selectedUnitLocation?.block || null
                 : null
             : currentForm.plan_block || null,
         plan_cluster: isSecondaryPlanProcess
@@ -672,7 +850,7 @@ export default function DayEntryModal({
           : isMappedPlanSlot
             ? selectedUnitLevel === 'Cluster'
               ? selectedUnitValue.trim()
-              : needsUnitCluster ? currentForm.plan_cluster.trim() : null
+              : needsUnitCluster ? unitClusterValue.trim() : null
             : currentForm.plan_cluster || null,
         plan_gp: isSecondaryPlanProcess
           ? null
@@ -680,7 +858,7 @@ export default function DayEntryModal({
             ? selectedUnitLevel === 'Gram Panchayat'
               ? selectedUnitValue.trim()
               : selectedUnitLevel === 'School'
-                ? selectedPlanLocation?.gram_panchayat || null
+                ? selectedUnitLocation?.gram_panchayat || null
                 : null
             : currentForm.plan_gp || null,
         plan_school_name: isSecondaryPlanProcess
@@ -691,12 +869,12 @@ export default function DayEntryModal({
         plan_udise: isSecondaryPlanProcess
           ? null
           : isMappedPlanSlot && selectedUnitLevel === 'School'
-            ? selectedPlanLocation?.udise_code || null
+            ? selectedUnitLocation?.udise_code || null
             : currentForm.plan_udise || null,
         plan_details: isSecondaryPlanProcess
           ? parseWorkPlanDetails(currentForm.plan_details) || null
           : isMappedPlanSlot
-          ? hasPlanUnitSelection
+          ? hasUnitSelection
             ? formatPlanUnit(
               selectedUnitLevel,
               selectedUnitValue.trim(),
@@ -709,12 +887,40 @@ export default function DayEntryModal({
         actual_process_name: actualWork?.process_name || null,
         actual_process_type: actualWork?.process_type || null,
         actual_points: actualWork ? Number(actualWork.points || 0) : 0,
-        actual_block: currentForm.actual_block || null,
-        actual_cluster: currentForm.actual_cluster || null,
-        actual_gp: currentForm.actual_gp || null,
-        actual_school_name: currentForm.actual_school_name || null,
-        actual_udise: currentForm.actual_udise || null,
-        actual_details: currentForm.actual_details || null,
+        actual_block: isMappedActualSlot
+          ? selectedUnitLevel === 'Block'
+            ? selectedUnitValue.trim()
+            : ['Cluster', 'Gram Panchayat', 'School'].includes(selectedUnitLevel)
+              ? selectedUnitLocation?.block || null
+              : null
+          : currentForm.actual_block || null,
+        actual_cluster: isMappedActualSlot
+          ? selectedUnitLevel === 'Cluster'
+            ? selectedUnitValue.trim()
+            : needsUnitCluster ? unitClusterValue.trim() : null
+          : currentForm.actual_cluster || null,
+        actual_gp: isMappedActualSlot
+          ? selectedUnitLevel === 'Gram Panchayat'
+            ? selectedUnitValue.trim()
+            : selectedUnitLevel === 'School'
+              ? selectedUnitLocation?.gram_panchayat || null
+              : null
+          : currentForm.actual_gp || null,
+        actual_school_name: isMappedActualSlot
+          ? selectedUnitLevel === 'School' ? selectedUnitValue.trim() : null
+          : currentForm.actual_school_name || null,
+        actual_udise: isMappedActualSlot && selectedUnitLevel === 'School'
+          ? selectedUnitLocation?.udise_code || null
+          : currentForm.actual_udise || null,
+        actual_details: isMappedActualSlot
+          ? ['District', 'State', 'Teacher', 'Zone'].includes(selectedUnitLevel)
+            ? formatPlanUnit(
+              selectedUnitLevel,
+              selectedUnitValue.trim(),
+              parseWorkPlanDetails(currentForm.actual_details)
+            )
+            : parseWorkPlanDetails(currentForm.actual_details) || null
+          : currentForm.actual_details || null,
 
         remarks: currentForm.remarks || null
       };
@@ -724,6 +930,153 @@ export default function DayEntryModal({
       onClose();
     } catch (err) {
       setError(err.message || 'An error occurred while saving.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveBothPlans = async () => {
+    setError('');
+    setSaving(true);
+    try {
+      const [planYear, planMonth] = dateStr.split('-').map(Number);
+      const monthlyStatus = await fetchMonthlyPlanStatus(user.email, planYear, planMonth - 1);
+      if (monthlyStatus?.status === 'confirmed') {
+        setError('This month’s plan is confirmed and locked. Ask an admin to reopen it for corrections.');
+        return;
+      }
+
+      const slots = [
+        { slot: 1, form: slot1Form },
+        { slot: 2, form: slot2Form }
+      ];
+      const payloads = [];
+
+      for (const { slot, form } of slots) {
+        const planWork = findWork(form.plan_process_id);
+        if (!planWork) {
+          setError(`Select a process for Plan-${slot} before saving both plans.`);
+          return;
+        }
+
+        const isPrimary = isPrimaryProcessType(planWork.process_type);
+        const unitLevels = isPrimary
+          ? getReachUnitLevels(planWork.reach_unit, planWork.process_id, planWork.process_name)
+          : [];
+        const savedUnit = parsePlanUnit(form.plan_details);
+        const legacyUnitValues = {
+          School: form.plan_school_name,
+          'Gram Panchayat': form.plan_gp,
+          Cluster: form.plan_cluster,
+          Block: form.plan_block
+        };
+        const legacyUnitLevel = ['School', 'Gram Panchayat', 'Cluster', 'Block'].find(
+          (level) => unitLevels.includes(level) && legacyUnitValues[level]
+        );
+        const unitLevel = unitLevels.includes(savedUnit.level)
+          ? savedUnit.level
+          : legacyUnitLevel || unitLevels[0] || '';
+        const unitValue = savedUnit.value || legacyUnitValues[unitLevel] || '';
+        const needsCluster = ['school', 'gram panchayat'].includes(unitLevel.toLowerCase());
+        const hasUnit = Boolean(unitValue.trim() || form.plan_cluster.trim());
+
+        if (isPrimary && (isMonthlyPlanMode || hasUnit)) {
+          if (!unitLevels.length) {
+            setError(`No reach unit is configured for ${planWork.process_name}.`);
+            return;
+          }
+          if (!unitLevel || !unitValue.trim()) {
+            setError(`Select a unit for Plan-${slot} (${planWork.process_name}).`);
+            return;
+          }
+          if (needsCluster && !form.plan_cluster.trim()) {
+            setError(`Select a cluster for Plan-${slot} before choosing a school or Gram Panchayat.`);
+            return;
+          }
+        }
+
+        const isSecondary = !isPrimary;
+        const isMapped = isPrimary && unitLevels.length > 0;
+        const planDetails = isSecondary
+          ? parseWorkPlanDetails(form.plan_details) || null
+          : isMapped && hasUnit
+            ? formatPlanUnit(unitLevel, unitValue.trim(), parseWorkPlanDetails(form.plan_details))
+            : parseWorkPlanDetails(form.plan_details) || null;
+        const selectedLocation = isMapped
+          ? findLocationForPlan(unitLocations, {
+            district: form.district_filter,
+            plan_details: planDetails,
+            plan_block: form.plan_block,
+            plan_cluster: form.plan_cluster,
+            plan_gp: form.plan_gp,
+            plan_school_name: form.plan_school_name,
+            plan_udise: form.plan_udise
+          })
+          : null;
+
+        payloads.push({
+          user_email: user.email.toLowerCase(),
+          user_name: user.name,
+          state: user.state,
+          district: selectedLocation?.district || form.district_filter || user.district || null,
+          log_date: dateStr,
+          slot,
+          plan_process_id: planWork.process_id,
+          plan_process_name: planWork.process_name,
+          plan_process_type: planWork.process_type || null,
+          plan_block: isSecondary
+            ? null
+            : isMapped
+              ? unitLevel === 'Block' ? unitValue.trim()
+                : ['Cluster', 'Gram Panchayat', 'School'].includes(unitLevel)
+                  ? selectedLocation?.block || null
+                  : null
+              : form.plan_block || null,
+          plan_cluster: isSecondary
+            ? null
+            : isMapped
+              ? unitLevel === 'Cluster' ? unitValue.trim()
+                : needsCluster ? form.plan_cluster.trim() : null
+              : form.plan_cluster || null,
+          plan_gp: isSecondary
+            ? null
+            : isMapped
+              ? unitLevel === 'Gram Panchayat' ? unitValue.trim()
+                : unitLevel === 'School' ? selectedLocation?.gram_panchayat || null
+                  : null
+              : form.plan_gp || null,
+          plan_school_name: isSecondary
+            ? null
+            : isMapped
+              ? unitLevel === 'School' ? unitValue.trim() : null
+              : form.plan_school_name || null,
+          plan_udise: isSecondary
+            ? null
+            : isMapped && unitLevel === 'School'
+              ? selectedLocation?.udise_code || null
+              : form.plan_udise || null,
+          plan_details: planDetails,
+          actual_process_id: form.actual_process_id || null,
+          actual_process_name: findWork(form.actual_process_id)?.process_name || null,
+          actual_process_type: findWork(form.actual_process_id)?.process_type || null,
+          actual_points: Number(findWork(form.actual_process_id)?.points || 0),
+          actual_block: form.actual_block || null,
+          actual_cluster: form.actual_cluster || null,
+          actual_gp: form.actual_gp || null,
+          actual_school_name: form.actual_school_name || null,
+          actual_udise: form.actual_udise || null,
+          actual_details: form.actual_details || null,
+          remarks: form.remarks || null
+        });
+      }
+
+      const savedLogs = await saveDailyLogs(payloads);
+      for (const savedLog of savedLogs) {
+        await onSaved(savedLog);
+      }
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Unable to save both plans.');
     } finally {
       setSaving(false);
     }
@@ -758,6 +1111,10 @@ export default function DayEntryModal({
   const prefix = mode; // 'plan' or 'actual'
   const [dateYear, dateMonth, dateDay] = dateStr.split('-').map(Number);
   const isSundayDate = new Date(dateYear, dateMonth - 1, dateDay).getDay() === 0;
+  const plannedSlots = [
+    { slot: 1, log: slot1Existing },
+    { slot: 2, log: slot2Existing }
+  ].filter(({ log }) => log?.plan_process_id);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 p-0 sm:items-center sm:p-4">
@@ -790,6 +1147,7 @@ export default function DayEntryModal({
         </div>
 
         {/* Slot Switcher */}
+        {mode === 'plan' && (
         <div className="px-4 pt-3 flex items-center gap-2">
           {quarterPlanProcess ? (
             <span className="rounded-lg border border-[#14263A] bg-[#14263A] px-3 py-1.5 text-xs font-semibold text-white">
@@ -839,8 +1197,9 @@ export default function DayEntryModal({
             </>
           )}
         </div>
+        )}
 
-        {isPlanningLocked && (
+        {isPlanningLocked && !readOnly && !monthlyPlanLocked && (
           <div className="mx-4 mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700" role="status">
             {isMonthlyPlanMode
               ? 'This monthly plan is confirmed. Plan changes are locked.'
@@ -915,9 +1274,14 @@ export default function DayEntryModal({
                   <p className="mt-1 text-sm font-bold text-[#14263A]">
                     {activeSlotExisting.actual_process_name || 'Implemented'}
                   </p>
-                  {activeSlotExisting.actual_details && (
+                  {readOnlyActualUnitLevel && readOnlyActualUnitValue && (
+                    <p className="mt-1 text-xs font-medium text-slate-700">
+                      {readOnlyActualUnitLevel}: {readOnlyActualUnitValue}
+                    </p>
+                  )}
+                  {readOnlyActualDetails && (
                     <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
-                      {activeSlotExisting.actual_details}
+                      {readOnlyActualDetails}
                     </p>
                   )}
                 </div>
@@ -933,13 +1297,91 @@ export default function DayEntryModal({
             </section>
           ) : (
           <>
+          {monthlyPlanLocked && mode === 'actual' && plannedSlots.length > 0 && (
+            <section
+              aria-label="Confirmed monthly plan details"
+              className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-3"
+            >
+              <h3 className="text-xs font-bold text-slate-800">Planned process</h3>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {plannedSlots.map(({ slot, log }) => {
+                  const summary = getPlanSummaryDetails(log);
+                  return (
+                    <article
+                      key={slot}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                    >
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                        Plan {slot}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                        {log.plan_process_name || findWork(log.plan_process_id)?.process_name}
+                      </p>
+                      {summary.unitLabel && (
+                        <p className="mt-1 text-xs font-medium text-teal-900">{summary.unitLabel}</p>
+                      )}
+                      {summary.details && (
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">
+                          {summary.details}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {mode === 'actual' && (
+            <section className="space-y-3">
+              <h3 className="text-sm font-bold text-slate-900">Implementation</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSlot(1)}
+                  aria-pressed={activeSlot === 1}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                    activeSlot === 1
+                      ? 'border-slate-800 bg-slate-800 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Implementation 1
+                </button>
+                {hasSlot2 ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSlot(2)}
+                    aria-pressed={activeSlot === 2}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                      activeSlot === 2
+                        ? 'border-slate-800 bg-slate-800 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Implementation 2
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHasSlot2(true);
+                      setActiveSlot(2);
+                    }}
+                    className="rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    + Add Implementation 2
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
           {mode === 'actual' && currentForm.plan_process_id && (
             <button
               type="button"
-              onClick={copyPlanToActual}
+              onClick={plannedSlots.length === 2 ? copyBothPlansToActual : copyPlanToActual}
               className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-200"
             >
-              Same as Plan
+              {plannedSlots.length === 2 ? 'Same as both plans' : 'Same as Plan'}
             </button>
           )}
 
@@ -969,7 +1411,15 @@ export default function DayEntryModal({
                     plan_school_name: '',
                     plan_udise: '',
                     plan_details: ''
-                  } : {})
+                  } : {
+                    actual_block: '',
+                    actual_cluster: '',
+                    actual_gp: '',
+                    actual_school_name: '',
+                    actual_udise: '',
+                    actual_details: '',
+                    district_filter: user.role === 'DC' ? user.district : ''
+                  })
                 }));
               }}
               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
@@ -989,10 +1439,12 @@ export default function DayEntryModal({
           </div>
           )}
 
-          {isMappedPlanSlot ? (
+          {isMappedUnitSlot ? (
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <h3 className="text-xs font-bold text-slate-800">
-                {isMonthlyPlanMode
+              <h3 className="text-xs font-bold text-slate-800">
+                {mode === 'actual'
+                  ? 'Select the implementation reach unit for this process'
+                  : isMonthlyPlanMode
                   ? 'Select the required reach unit for this primary process'
                   : `Select a process-related unit${isRequiredPlanUnit ? '' : ' (optional)'}`}
               </h3>
@@ -1005,26 +1457,27 @@ export default function DayEntryModal({
                       Unit level
                       <select
                         value={selectedUnitLevel}
-                        onChange={(event) =>
-                          setCurrentForm((prev) => {
-                            const workPlanDetails = parseWorkPlanDetails(prev.plan_details);
-                            return {
-                              ...prev,
-                              plan_block: '',
-                              plan_cluster: ['School', 'Gram Panchayat'].includes(event.target.value)
-                                ? prev.plan_cluster
-                                : '',
-                              plan_gp: '',
-                              plan_school_name: '',
-                              plan_udise: '',
-                              plan_details: formatPlanUnit(
-                                event.target.value,
-                                '',
-                                workPlanDetails
-                              )
-                            };
-                          })
-                        }
+                        onChange={(event) => {
+                          const nextLevel = event.target.value;
+                          setCurrentForm((prev) => ({
+                            ...prev,
+                            [`${unitPrefix}_block`]: '',
+                            [`${unitPrefix}_cluster`]: ['School', 'Gram Panchayat'].includes(nextLevel)
+                              ? prev[`${unitPrefix}_cluster`]
+                              : '',
+                            [`${unitPrefix}_gp`]: '',
+                            [`${unitPrefix}_school_name`]: '',
+                            [`${unitPrefix}_udise`]: '',
+                            ...(mode === 'actual' && nextLevel !== 'District'
+                              ? { district_filter: user.role === 'DC' ? user.district : '' }
+                              : {}),
+                            [`${unitPrefix}_details`]: formatPlanUnit(
+                              nextLevel,
+                              '',
+                              parseWorkPlanDetails(prev[`${unitPrefix}_details`])
+                            )
+                          }));
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
                       >
                         {reachUnitLevels.map((level) => (
@@ -1037,18 +1490,18 @@ export default function DayEntryModal({
                     <label className="block text-[11px] font-medium text-slate-600">
                       Cluster
                       <select
-                        value={currentForm.plan_cluster}
+                        value={unitClusterValue}
                         onChange={(event) =>
                           setCurrentForm((prev) => ({
                             ...prev,
-                            plan_cluster: event.target.value,
-                            plan_gp: '',
-                            plan_school_name: '',
-                            plan_udise: '',
-                            plan_details: formatPlanUnit(
+                            [`${unitPrefix}_cluster`]: event.target.value,
+                            [`${unitPrefix}_gp`]: '',
+                            [`${unitPrefix}_school_name`]: '',
+                            [`${unitPrefix}_udise`]: '',
+                            [`${unitPrefix}_details`]: formatPlanUnit(
                               selectedUnitLevel,
                               '',
-                              parseWorkPlanDetails(prev.plan_details)
+                              parseWorkPlanDetails(prev[`${unitPrefix}_details`])
                             )
                           }))
                         }
@@ -1073,10 +1526,10 @@ export default function DayEntryModal({
                         onChange={(event) =>
                           setCurrentForm((prev) => ({
                             ...prev,
-                            plan_details: formatPlanUnit(
+                            [`${unitPrefix}_details`]: formatPlanUnit(
                               selectedUnitLevel,
                               event.target.value,
-                              parseWorkPlanDetails(prev.plan_details)
+                              parseWorkPlanDetails(prev[`${unitPrefix}_details`])
                             )
                           }))
                         }
@@ -1086,24 +1539,48 @@ export default function DayEntryModal({
                     ) : (
                       <select
                         value={selectedUnitValue}
-                        onChange={(event) =>
-                          setCurrentForm((prev) => ({
-                            ...prev,
-                            plan_details: formatPlanUnit(
-                              selectedUnitLevel,
-                              event.target.value,
-                              parseWorkPlanDetails(prev.plan_details)
-                            )
-                          }))
-                        }
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setCurrentForm((prev) => {
+                            if (mode === 'actual') {
+                              const actualFieldByLevel = {
+                                Block: 'actual_block',
+                                Cluster: 'actual_cluster',
+                                'Gram Panchayat': 'actual_gp',
+                                School: 'actual_school_name'
+                              };
+                              const field = actualFieldByLevel[selectedUnitLevel];
+                              return {
+                                ...prev,
+                                ...(selectedUnitLevel === 'District'
+                                  ? { district_filter: value }
+                                  : field ? { [field]: value } : {
+                                    actual_details: formatPlanUnit(
+                                      selectedUnitLevel,
+                                      value,
+                                      parseWorkPlanDetails(prev.actual_details)
+                                    )
+                                  })
+                              };
+                            }
+                            return {
+                              ...prev,
+                              plan_details: formatPlanUnit(
+                                selectedUnitLevel,
+                                value,
+                                parseWorkPlanDetails(prev.plan_details)
+                              )
+                            };
+                          });
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
                         disabled={
                           unitOptions.length === 0 ||
-                          (needsUnitCluster && !currentForm.plan_cluster)
+                          (needsUnitCluster && !unitClusterValue)
                         }
                       >
                         <option value="">
-                          {needsUnitCluster && !currentForm.plan_cluster
+                          {needsUnitCluster && !unitClusterValue
                             ? 'Select a cluster first'
                             : unitOptions.length
                               ? `-- Select ${selectedUnitLevel} --`
@@ -1118,7 +1595,7 @@ export default function DayEntryModal({
                   {!unitOptions.length &&
                     !['teacher', 'zone'].includes(selectedUnitLevel.toLowerCase()) && (
                     <p className="text-[11px] text-amber-700">
-                      {needsUnitCluster && !currentForm.plan_cluster
+                      {needsUnitCluster && !unitClusterValue
                         ? 'Select a cluster to narrow the available units.'
                         : `No ${selectedUnitLevel.toLowerCase()} options are currently available in the Locations data.`}
                     </p>
@@ -1126,7 +1603,7 @@ export default function DayEntryModal({
                 </>
               )}
             </div>
-          ) : isSecondaryPlanProcess ? null
+          ) : isSecondaryPlanProcess || mode === 'actual' ? null
             : isMonthlyPlanMode && mode === 'plan' && !planWorkForMapping ? null
               : (
                 <LocationSelectors
@@ -1144,23 +1621,39 @@ export default function DayEntryModal({
             </label>
             <textarea
               rows={2}
-              value={isMappedPlanSlot || isSecondaryPlanProcess
-                ? parseWorkPlanDetails(currentForm.plan_details)
+              value={isMappedUnitSlot || isSecondaryPlanProcess
+                ? parseWorkPlanDetails(unitDetails)
                 : currentForm[`${prefix}_details`]}
-              onChange={(event) =>
-                setCurrentForm((prev) => ({
-                  ...prev,
-                  [`${prefix}_details`]: isMappedPlanSlot || isSecondaryPlanProcess
-                    ? selectedUnitValue.trim()
-                      ? formatPlanUnit(
-                        selectedUnitLevel,
-                        parsePlanUnit(prev.plan_details).value || selectedUnitValue.trim(),
-                        event.target.value
-                      )
-                      : event.target.value
-                    : event.target.value
-                }))
-              }
+              onChange={(event) => {
+                setCurrentForm((prev) => {
+                  if (isMappedUnitSlot) {
+                    const unitValueForDetails = mode === 'plan' ||
+                      ['State', 'Teacher', 'Zone'].includes(selectedUnitLevel)
+                      ? selectedUnitValue.trim()
+                      : '';
+                    return {
+                      ...prev,
+                      [`${unitPrefix}_details`]: unitValueForDetails
+                        ? formatPlanUnit(
+                          selectedUnitLevel,
+                          unitValueForDetails,
+                          event.target.value
+                        )
+                        : event.target.value
+                    };
+                  }
+                  if (isSecondaryPlanProcess) {
+                    return {
+                      ...prev,
+                      plan_details: event.target.value
+                    };
+                  }
+                  return {
+                    ...prev,
+                    [`${prefix}_details`]: event.target.value
+                  };
+                });
+              }}
               placeholder="Meeting agenda, school focus, or visit details..."
               className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-500/10"
             />
@@ -1214,19 +1707,54 @@ export default function DayEntryModal({
             <div />
           )}
 
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#14263A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1C344A] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving
-              ? 'Saving...'
-              : mode === 'actual'
-                ? activeSlotExisting?.actual_process_id ? 'Update Implementation' : 'Save Implementation'
-                : `Save Slot ${activeSlot}`}
-          </button>
+          {!readOnly && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {mode === 'actual' && !isImplementationEditable ? (
+                <p className="self-center text-xs font-medium text-slate-600" role="status">
+                  Implementation can be saved only within the 7-day edit window.
+                </p>
+              ) : (
+              <>
+              {mode === 'plan' && !isPlanningLocked && !quarterPlanProcess &&
+                hasSlot2 && slot1Form.plan_process_id && slot2Form.plan_process_id && (
+                  <button
+                    type="button"
+                    onClick={handleSaveBothPlans}
+                    disabled={saving}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#14263A] bg-white px-3 py-2 text-xs font-semibold text-[#14263A] transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {saving ? 'Saving...' : 'Save both plans'}
+                  </button>
+                )}
+              {mode === 'actual' && slot1Form.actual_process_id && slot2Form.actual_process_id && (
+                <button
+                  type="button"
+                  onClick={handleSaveBothImplementations}
+                  disabled={saving}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#14263A] bg-white px-3 py-2 text-xs font-semibold text-[#14263A] transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {saving ? 'Saving...' : 'Save both implementations'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#14263A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1C344A] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving
+                  ? 'Saving...'
+                  : mode === 'actual'
+                    ? 'Save'
+                    : `Save Plan-${activeSlot}`}
+              </button>
+              </>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

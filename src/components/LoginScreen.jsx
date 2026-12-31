@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, ChevronDown, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronDown, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { verifyUserPin } from '../services/quarterlyApi';
 
 export default function LoginScreen({ teamMembers = [], loadingMeta, onRefreshMeta, onLogin }) {
@@ -81,9 +81,11 @@ export default function LoginScreen({ teamMembers = [], loadingMeta, onRefreshMe
           <div className="absolute -right-8 top-36 h-40 w-40 rounded-full border border-white/10" />
           <div className="relative z-10 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15">
-                <CalendarDays className="h-5 w-5 text-teal-200" />
-              </span>
+              <img
+                src="/iec-icon-192.png"
+                alt="India Education Collective"
+                className="h-11 w-11 rounded-2xl bg-white object-contain p-1"
+              />
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">IEC Workspace</p>
                 <p className="mt-0.5 text-[11px] text-white/50">Field work, organized.</p>

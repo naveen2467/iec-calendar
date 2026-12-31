@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   --n-bg: #F4F7FA;
   --n-card: #FFFFFF;

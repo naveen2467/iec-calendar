@@ -17,6 +17,14 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+function formatScheduledDate(dateKey) {
+  const [dateYear, dateMonth, dateDay] = dateKey.split('-').map(Number);
+  return {
+    label: `${dateDay} ${MONTHS[dateMonth - 1].slice(0, 3)}`,
+    fullDate: `${dateDay} ${MONTHS[dateMonth - 1]} ${dateYear}`
+  };
+}
+
 export default function QuarterlyPlanning({
   user,
   isAdmin = false,
@@ -276,6 +284,7 @@ export default function QuarterlyPlanning({
     const planned = logSummary[w.process_id]?.planned || 0;
     const actual = logSummary[w.process_id]?.actual || 0;
     const scheduled = scheduledDatesByProcess[w.process_id]?.size || 0;
+    const scheduledDates = [...(scheduledDatesByProcess[w.process_id] || [])].sort();
     const pct = goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
     const canScheduleThisProcess = canSchedulePlan && goal > 0 && scheduled < goal;
     const Card = canScheduleThisProcess ? 'button' : 'div';
@@ -314,6 +323,23 @@ export default function QuarterlyPlanning({
                 <span>Done <b className="text-slate-800">{actual}</b></span>
                 <span>{pct}%</span>
               </div>
+              {scheduledDates.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1" aria-label="Scheduled dates">
+                  {scheduledDates.map((date) => {
+                    const formattedDate = formatScheduledDate(date);
+                    return (
+                      <time
+                        key={date}
+                        dateTime={date}
+                        title={formattedDate.fullDate}
+                        className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-semibold text-slate-700"
+                      >
+                        {formattedDate.label}
+                      </time>
+                    );
+                  })}
+                </div>
+              )}
               {canScheduleThisProcess && (
                 <p className="mb-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-800">
                   {isPrimaryProcessType(w.process_type) ? 'Required · date + unit' : 'Optional · date + unit'} · {goal - scheduled} left
@@ -501,19 +527,6 @@ export default function QuarterlyPlanning({
         )}
         {/* Sticky Footer Buttons */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-          {canSchedulePlan && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingSavedPlan(true);
-                setError('');
-              }}
-              disabled={saving || loading}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-[0.1em] text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Edit Quarterly Plan
-            </button>
-          )}
           {canEditTargets && !showSaveConfirmation && (
             <button
               type="button"
@@ -567,7 +580,7 @@ export default function QuarterlyPlanning({
                 </select>
                 <button
                   type="button"
-                  onClick={() => onStartMonthlyPlan?.(year, selectedPlanMonth)}
+                  onClick={() => onStartMonthlyPlan?.(year, selectedPlanMonth, true)}
                   disabled={!allPrimaryTargetsScheduled || reachLoading}
                   className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -824,7 +837,7 @@ export default function QuarterlyPlanning({
                       type="button"
                       onClick={() => {
                         setShowSavedPreview(false);
-                        onStartMonthlyPlan?.(year, selectedPlanMonth);
+                        onStartMonthlyPlan?.(year, selectedPlanMonth, true);
                       }}
                       className="rounded-full bg-slate-800 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-900"
                     >

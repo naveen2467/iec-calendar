@@ -17,8 +17,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || 'IEC Work Calendar', {
       body: data.body || 'Please update your work calendar.',
-      icon: '/pwa-icon.svg',
-      badge: '/pwa-icon.svg',
+      icon: '/iec-icon-192.png',
+      badge: '/iec-icon-192.png',
       tag: data.tag || 'iec-daily-reminder',
       data: { url: '/' }
     })
